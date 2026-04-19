@@ -1,11 +1,11 @@
 # ============================================================
-# model_pipeline.py
-# يعتمد على clean_data_final.csv الناتج من raw_data.py
-# مسؤول عن:
-# 1) Model Training
-# 2) Model Prediction
-# 3) Model Evaluation
-# 4) Compare Models
+# model_pipeline_v3.py
+# Updated Metrics:
+# MAE / RMSE / MAPE
+# Advanced GridSearch
+# Polynomial Degrees Expanded
+# RF/XGB Search Expanded
+# Save Best Model
 # ============================================================
 
 import os
@@ -15,301 +15,304 @@ import pandas as pd
 import joblib
 
 from sklearn.model_selection import train_test_split, GridSearchCV
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+
+from sklearn.preprocessing import StandardScaler, PolynomialFeatures
+from sklearn.pipeline import Pipeline
 
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
-
 from xgboost import XGBRegressor
 
 warnings.filterwarnings("ignore")
 
 
 # ============================================================
-# Paths
+# PATHS
 # ============================================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(BASE_DIR, "clean_data_final.csv")
 
 
 # ============================================================
-# 1. Load Data
+# LOAD DATA
 # ============================================================
-def load_data(path):
+def load_data():
 
-    df = pd.read_csv(path)
+    df = pd.read_csv(DATA_PATH)
 
     print("=" * 60)
-    print("Data Loaded Successfully")
+    print("DATA LOADED")
     print("=" * 60)
-    print("Shape:", df.shape)
+    print(df.shape)
 
     return df
 
 
 # ============================================================
-# 2. Prepare Features
+# PREPARE FEATURES
 # ============================================================
-def prepare_features(df):
+def prepare_data(df):
 
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-
-    # target
     y = df["meter_reading"]
 
-    # remove target
     X = df.drop(columns=["meter_reading"])
 
-    # drop timestamp (already extracted features موجودة)
-    X = X.drop(columns=["timestamp"])
+    if "timestamp" in X.columns:
+        X = X.drop(columns=["timestamp"])
 
-    # convert categorical
     X = pd.get_dummies(X, columns=["primary_use"], drop_first=True)
 
-    print("=" * 60)
-    print("Features Prepared")
-    print("=" * 60)
-    print("X Shape:", X.shape)
+    # save columns
+    joblib.dump(X.columns.tolist(), "model_columns.pkl")
 
     return X, y
 
 
 # ============================================================
-# 3. Split Data
+# SPLIT
 # ============================================================
 def split_data(X, y):
 
-    X_train, X_test, y_train, y_test = train_test_split(
+    return train_test_split(
         X,
         y,
         test_size=0.20,
         random_state=42
     )
 
-    print("=" * 60)
-    print("Train / Test Split Done")
-    print("=" * 60)
-    print("Train:", X_train.shape)
-    print("Test :", X_test.shape)
 
-    return X_train, X_test, y_train, y_test
+# ============================================================
+# SAFE MAPE
+# ============================================================
+def safe_mape(y_true, y_pred):
+
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred)
+
+    mask = y_true != 0
+
+    return np.mean(
+        np.abs((y_true[mask] - y_pred[mask]) / y_true[mask])
+    ) * 100
 
 
 # ============================================================
-# 4. Evaluate
+# EVALUATE
 # ============================================================
-def evaluate_model(model_name, y_test, pred):
+def evaluate(name, y_test, pred):
 
     mae = mean_absolute_error(y_test, pred)
     rmse = np.sqrt(mean_squared_error(y_test, pred))
-    r2 = r2_score(y_test, pred)
+    mape = safe_mape(y_test, pred)
 
-    print("=" * 60)
-    print(model_name)
+    print("\n" + "=" * 60)
+    print(name)
     print("=" * 60)
     print("MAE :", round(mae, 4))
     print("RMSE:", round(rmse, 4))
-    print("R2  :", round(r2, 4))
+    print("MAPE:", round(mape, 2), "%")
 
     return {
-        "Model": model_name,
+        "Model": name,
         "MAE": mae,
         "RMSE": rmse,
-        "R2 Score": r2
+        "MAPE": mape
     }
 
 
 # ============================================================
-# 5. Linear Regression
+# 1. LINEAR
 # ============================================================
-def run_linear_regression(X_train, X_test, y_train, y_test):
+def run_linear(X_train, X_test, y_train, y_test):
 
-    print("\nRunning Linear Regression ...")
+    pipe = Pipeline([
+        ("scaler", StandardScaler()),
+        ("model", LinearRegression())
+    ])
 
-    model = LinearRegression()
+    pipe.fit(X_train, y_train)
 
-    # Training
-    model.fit(X_train, y_train)
+    pred = pipe.predict(X_test)
 
-    # Prediction
-    pred = model.predict(X_test)
+    result = evaluate("Linear Regression", y_test, pred)
 
-    # Evaluation
-    result = evaluate_model("Linear Regression", y_test, pred)
+    joblib.dump(pipe, "linear.pkl")
 
-    # Save
-    joblib.dump(model, "linear_regression.pkl")
+    return result, pipe
 
-    return result
 
-"""
 # ============================================================
-# 6. Random Forest + Grid Search
+# 2. POLYNOMIAL
 # ============================================================
-def run_random_forest(X_train, X_test, y_train, y_test):
+def run_poly(X_train, X_test, y_train, y_test):
 
-    print("\nRunning Random Forest ...")
+    pipe = Pipeline([
+        ("scaler", StandardScaler()),
+        ("poly", PolynomialFeatures()),
+        ("model", LinearRegression())
+    ])
+
+    params = {
+        "poly__degree": [2, 3, 4],
+        "poly__include_bias": [False]
+    }
+
+    grid = GridSearchCV(
+        pipe,
+        params,
+        cv=3,
+        scoring="neg_mean_absolute_error",
+        n_jobs=-1
+    )
+
+    grid.fit(X_train, y_train)
+
+    best = grid.best_estimator_
+
+    print("Best Params:", grid.best_params_)
+
+    pred = best.predict(X_test)
+
+    result = evaluate("Polynomial Regression", y_test, pred)
+
+    joblib.dump(best, "polynomial.pkl")
+
+    return result, best
+
+
+# ============================================================
+# 3. RANDOM FOREST
+# ============================================================
+def run_rf(X_train, X_test, y_train, y_test):
 
     model = RandomForestRegressor(random_state=42, n_jobs=-1)
 
     params = {
-        "n_estimators": [100, 150],
-        "max_depth": [10, 20],
+        "n_estimators": [100, 200],
+        "max_depth": [10, 20, None],
         "min_samples_split": [2, 5]
     }
 
     grid = GridSearchCV(
-        estimator=model,
-        param_grid=params,
+        model,
+        params,
         cv=3,
-        scoring="r2",
+        scoring="neg_mean_absolute_error",
         n_jobs=-1
     )
 
-    # Training
     grid.fit(X_train, y_train)
 
-    best_model = grid.best_estimator_
+    best = grid.best_estimator_
 
     print("Best Params:", grid.best_params_)
 
-    # Prediction
-    pred = best_model.predict(X_test)
+    pred = best.predict(X_test)
 
-    # Evaluation
-    result = evaluate_model("Random Forest", y_test, pred)
+    result = evaluate("Random Forest", y_test, pred)
 
-    # Save
-    joblib.dump(best_model, "random_forest.pkl")
+    joblib.dump(best, "rf.pkl")
 
-    return result
+    return result, best
 
 
 # ============================================================
-# 7. XGBoost + Grid Search
+# 4. XGBOOST
 # ============================================================
-def run_xgboost(X_train, X_test, y_train, y_test):
-
-    print("\nRunning XGBoost ...")
+def run_xgb(X_train, X_test, y_train, y_test):
 
     model = XGBRegressor(
-        random_state=42,
-        objective="reg:squarederror"
+        objective="reg:squarederror",
+        random_state=42
     )
 
     params = {
-        "n_estimators": [100, 150],
-        "max_depth": [5, 8],
-        "learning_rate": [0.05, 0.1]
+        "n_estimators": [100, 200],
+        "max_depth": [4, 6, 8],
+        "learning_rate": [0.03, 0.05, 0.1]
     }
 
     grid = GridSearchCV(
-        estimator=model,
-        param_grid=params,
+        model,
+        params,
         cv=3,
-        scoring="r2",
+        scoring="neg_mean_absolute_error",
         n_jobs=-1
     )
 
-    # Training
     grid.fit(X_train, y_train)
 
-    best_model = grid.best_estimator_
+    best = grid.best_estimator_
 
     print("Best Params:", grid.best_params_)
 
-    # Prediction
-    pred = best_model.predict(X_test)
+    pred = best.predict(X_test)
 
-    # Evaluation
-    result = evaluate_model("XGBoost", y_test, pred)
+    result = evaluate("XGBoost", y_test, pred)
 
-    # Save
-    joblib.dump(best_model, "xgboost.pkl")
+    joblib.dump(best, "xgb.pkl")
 
-    return result
+    return result, best
 
 
 # ============================================================
-# 8. Compare Models
+# COMPARE
 # ============================================================
-def compare_models(results):
+def compare_models(results, models):
 
-    df_results = pd.DataFrame(results)
+    df = pd.DataFrame(results)
 
-    df_results = df_results.sort_values(
-        by="R2 Score",
-        ascending=False
-    )
+    # الأفضل أقل MAE
+    df = df.sort_values(by="MAE", ascending=True)
 
     print("\n" + "=" * 60)
-    print("Final Comparison")
+    print("FINAL RESULTS")
     print("=" * 60)
-    print(df_results)
+    print(df)
 
-    df_results.to_csv("model_results.csv", index=False)
+    df.to_csv("model_results.csv", index=False)
 
-    best_model = df_results.iloc[0]["Model"]
+    best_name = df.iloc[0]["Model"]
 
-    print("\nBest Model =", best_model)
+    best_model = models[best_name]
 
-"""
+    joblib.dump(best_model, "best_model.pkl")
+
+    print("\nBEST MODEL =", best_name)
+
+
 # ============================================================
-# 9. Main
+# MAIN
 # ============================================================
 def main():
 
-    # Load
-    df = load_data(DATA_PATH)
+    df = load_data()
 
-    # Prepare
-    X, y = prepare_features(df)
+    X, y = prepare_data(df)
 
-    # Split
     X_train, X_test, y_train, y_test = split_data(X, y)
 
-    # =============================
-    # Model 1
-    # =============================
-    result_lr = run_linear_regression(
-        X_train, X_test, y_train, y_test
-    )
+    results = []
+    models = {}
 
-    # بعده اعمل commit:
-    # git add .
-    # git commit -m "Finished Linear Regression"
-    # git push
-"""
-    # =============================
-    # Model 2
-    # =============================
-    result_rf = run_random_forest(
-        X_train, X_test, y_train, y_test
-    )
+    r1, m1 = run_linear(X_train, X_test, y_train, y_test)
+    results.append(r1)
+    models["Linear Regression"] = m1
 
-    # بعده اعمل commit:
-    # git add .
-    # git commit -m "Finished Random Forest"
-    # git push
+    r2, m2 = run_poly(X_train, X_test, y_train, y_test)
+    results.append(r2)
+    models["Polynomial Regression"] = m2
 
-    # =============================
-    # Model 3
-    # =============================
-    result_xgb = run_xgboost(
-        X_train, X_test, y_train, y_test
-    )
+    r3, m3 = run_rf(X_train, X_test, y_train, y_test)
+    results.append(r3)
+    models["Random Forest"] = m3
 
-    # بعده اعمل commit:
-    # git add .
-    # git commit -m "Finished XGBoost"
-    # git push
+    r4, m4 = run_xgb(X_train, X_test, y_train, y_test)
+    results.append(r4)
+    models["XGBoost"] = m4
 
-    # Compare
-    compare_models([
-        result_lr,
-        result_rf,
-        result_xgb
-    ])"""
+    compare_models(results, models)
 
 
 if __name__ == "__main__":
