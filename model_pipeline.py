@@ -1,11 +1,12 @@
 # ============================================================
-# model_pipeline_v3.py
-# Updated Metrics:
-# MAE / RMSE / MAPE
-# Advanced GridSearch
-# Polynomial Degrees Expanded
-# RF/XGB Search Expanded
-# Save Best Model
+# model_pipeline_final.py
+# AI-Driven ESG & Carbon Footprint System
+# مسؤول عن:
+# 1) Model Training
+# 2) Prediction
+# 3) Evaluation
+# 4) Compare Models
+# 5) Error Analysis
 # ============================================================
 
 import os
@@ -13,6 +14,8 @@ import warnings
 import numpy as np
 import pandas as pd
 import joblib
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 from sklearn.model_selection import train_test_split, GridSearchCV
 from sklearn.metrics import mean_absolute_error, mean_squared_error
@@ -22,6 +25,7 @@ from sklearn.pipeline import Pipeline
 
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
+
 from xgboost import XGBRegressor
 
 warnings.filterwarnings("ignore")
@@ -63,14 +67,14 @@ def prepare_data(df):
 
     X = pd.get_dummies(X, columns=["primary_use"], drop_first=True)
 
-    # save columns
+    # save columns for future prediction
     joblib.dump(X.columns.tolist(), "model_columns.pkl")
 
     return X, y
 
 
 # ============================================================
-# SPLIT
+# SPLIT DATA
 # ============================================================
 def split_data(X, y):
 
@@ -98,7 +102,7 @@ def safe_mape(y_true, y_pred):
 
 
 # ============================================================
-# EVALUATE
+# EVALUATION
 # ============================================================
 def evaluate(name, y_test, pred):
 
@@ -122,35 +126,35 @@ def evaluate(name, y_test, pred):
 
 
 # ============================================================
-# 1. LINEAR
+# MODEL 1 - LINEAR
 # ============================================================
 def run_linear(X_train, X_test, y_train, y_test):
 
-    pipe = Pipeline([
+    model = Pipeline([
         ("scaler", StandardScaler()),
-        ("model", LinearRegression())
+        ("lr", LinearRegression())
     ])
 
-    pipe.fit(X_train, y_train)
+    model.fit(X_train, y_train)
 
-    pred = pipe.predict(X_test)
+    pred = model.predict(X_test)
 
     result = evaluate("Linear Regression", y_test, pred)
 
-    joblib.dump(pipe, "linear.pkl")
+    joblib.dump(model, "linear.pkl")
 
-    return result, pipe
+    return result, model
 
 
 # ============================================================
-# 2. POLYNOMIAL
+# MODEL 2 - POLYNOMIAL
 # ============================================================
 def run_poly(X_train, X_test, y_train, y_test):
 
     pipe = Pipeline([
         ("scaler", StandardScaler()),
         ("poly", PolynomialFeatures()),
-        ("model", LinearRegression())
+        ("lr", LinearRegression())
     ])
 
     params = {
@@ -182,14 +186,14 @@ def run_poly(X_train, X_test, y_train, y_test):
 
 
 # ============================================================
-# 3. RANDOM FOREST
+# MODEL 3 - RANDOM FOREST
 # ============================================================
 def run_rf(X_train, X_test, y_train, y_test):
 
     model = RandomForestRegressor(random_state=42, n_jobs=-1)
 
     params = {
-        "n_estimators": [100, 200],
+        "n_estimators": [100, 200, 300],
         "max_depth": [10, 20, None],
         "min_samples_split": [2, 5]
     }
@@ -212,13 +216,13 @@ def run_rf(X_train, X_test, y_train, y_test):
 
     result = evaluate("Random Forest", y_test, pred)
 
-    joblib.dump(best, "rf.pkl")
+    joblib.dump(best, "random_forest.pkl")
 
     return result, best
 
 
 # ============================================================
-# 4. XGBOOST
+# MODEL 4 - XGBOOST
 # ============================================================
 def run_xgb(X_train, X_test, y_train, y_test):
 
@@ -228,7 +232,7 @@ def run_xgb(X_train, X_test, y_train, y_test):
     )
 
     params = {
-        "n_estimators": [100, 200],
+        "n_estimators": [100, 200, 300],
         "max_depth": [4, 6, 8],
         "learning_rate": [0.03, 0.05, 0.1]
     }
@@ -251,19 +255,72 @@ def run_xgb(X_train, X_test, y_train, y_test):
 
     result = evaluate("XGBoost", y_test, pred)
 
-    joblib.dump(best, "xgb.pkl")
+    joblib.dump(best, "xgboost.pkl")
 
     return result, best
 
 
 # ============================================================
-# COMPARE
+# ERROR ANALYSIS
 # ============================================================
-def compare_models(results, models):
+def error_analysis(best_name, best_model, X_test, y_test):
+
+    pred = best_model.predict(X_test)
+
+    errors = y_test - pred
+    abs_errors = np.abs(errors)
+
+    analysis = pd.DataFrame({
+        "Actual": y_test,
+        "Predicted": pred,
+        "Error": errors,
+        "Abs Error": abs_errors
+    })
+
+    print("\n" + "=" * 60)
+    print("TOP 10 WORST ERRORS")
+    print("=" * 60)
+    print(
+        analysis.sort_values(
+            by="Abs Error",
+            ascending=False
+        ).head(10)
+    )
+
+    # Actual vs Predicted
+    plt.figure(figsize=(8,6))
+    plt.scatter(y_test, pred, alpha=0.3)
+    plt.xlabel("Actual")
+    plt.ylabel("Predicted")
+    plt.title(best_name + " Actual vs Predicted")
+    plt.savefig("actual_vs_predicted.png", dpi=150)
+    plt.close()
+
+    # Error Distribution
+    plt.figure(figsize=(8,6))
+    sns.histplot(errors, bins=50, kde=True)
+    plt.title("Error Distribution")
+    plt.savefig("error_distribution.png", dpi=150)
+    plt.close()
+
+    # Residual Plot
+    plt.figure(figsize=(8,6))
+    plt.scatter(pred, errors, alpha=0.3)
+    plt.axhline(y=0, linestyle="--")
+    plt.xlabel("Predicted")
+    plt.ylabel("Residual")
+    plt.title("Residual Plot")
+    plt.savefig("residual_plot.png", dpi=150)
+    plt.close()
+
+
+# ============================================================
+# COMPARE MODELS
+# ============================================================
+def compare_models(results, models, X_test, y_test):
 
     df = pd.DataFrame(results)
 
-    # الأفضل أقل MAE
     df = df.sort_values(by="MAE", ascending=True)
 
     print("\n" + "=" * 60)
@@ -280,6 +337,8 @@ def compare_models(results, models):
     joblib.dump(best_model, "best_model.pkl")
 
     print("\nBEST MODEL =", best_name)
+
+    error_analysis(best_name, best_model, X_test, y_test)
 
 
 # ============================================================
@@ -312,7 +371,7 @@ def main():
     results.append(r4)
     models["XGBoost"] = m4
 
-    compare_models(results, models)
+    compare_models(results, models, X_test, y_test)
 
 
 if __name__ == "__main__":
