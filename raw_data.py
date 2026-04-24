@@ -304,14 +304,64 @@ def plot_eda(df, plots_dir):
 
 
 # ============================================================
+# 5. Feature Engineering
+# ============================================================
+def feature_engineering(df):
+
+    # --- Lag Features ---
+    df = df.sort_values(['building_id', 'meter', 'timestamp']).reset_index(drop=True)
+
+    for lag in [1, 24, 168]:
+        df[f'lag_{lag}'] = df.groupby(['building_id', 'meter'])['meter_reading'].transform(
+            lambda x: x.shift(lag)
+        )
+
+    # rolling mean و std مع shift(1) قبلهم
+    df['rolling_mean_24'] = df.groupby(['building_id', 'meter'])['meter_reading'].transform(
+        lambda x: x.shift(1).rolling(24, min_periods=1).mean()
+    )
+    df['rolling_std_24'] = df.groupby(['building_id', 'meter'])['meter_reading'].transform(
+        lambda x: x.shift(1).rolling(24, min_periods=1).std()
+    )
+    print("تم اضافة Lag Features")
+
+    # --- Cyclical Time Encoding ---
+    df['hour_sin']        = np.sin(2 * np.pi * df['hour'] / 24)
+    df['hour_cos']        = np.cos(2 * np.pi * df['hour'] / 24)
+    df['day_sin']         = np.sin(2 * np.pi * df['day_of_week'] / 7)
+    df['day_cos']         = np.cos(2 * np.pi * df['day_of_week'] / 7)
+    df['month_sin']       = np.sin(2 * np.pi * df['month'] / 12)
+    df['month_cos']       = np.cos(2 * np.pi * df['month'] / 12)
+    print("تم اضافة Cyclical Time Encoding")
+
+    # --- Interaction Features ---
+    df['temp_x_occupancy']       = df['air_temperature']  * df['occupancy_rate']
+    df['sqft_x_occupancy']       = df['square_feet']      * df['occupancy_rate']
+    df['age_x_meter']            = df['building_age']     * df['meter']
+    df['humidity_x_temperature'] = df['dew_temperature']  * df['air_temperature']
+    print("تم اضافة Interaction Features")
+
+    # تعبئة الـ NaN الناتجة من الـ lag في اول الـ rows
+    lag_cols = ['lag_1', 'lag_24', 'lag_168', 'rolling_mean_24', 'rolling_std_24']
+    for col in lag_cols:
+        df[col] = df[col].fillna(0)
+
+    print(f"\nالحجم بعد Feature Engineering: {df.shape[0]:,} row x {df.shape[1]} عمود")
+    print(f"Missing values المتبقية: {df.isnull().sum().sum()}")
+    return df
+
+
+# ============================================================
 # Main
 # ============================================================
 if __name__ == '__main__':
     df = load_data(TRAIN_PATH, WEATHER_PATH, BUILDING_PATH)
     explore_data(df)
     df = clean_data(df)
+    df = feature_engineering(df)      
     plot_eda(df, PLOTS_DIR)
     df.to_csv(CLEAN_PATH, index=False)
     print(f"\nتم حفظ الداتا النهائية: {CLEAN_PATH}")
     print(f"الحجم النهائي: {df.shape[0]:,} row x {df.shape[1]} عمود")
     print(f"عدد المباني: {df['building_id'].nunique()}")
+    
