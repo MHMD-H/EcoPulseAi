@@ -7,8 +7,7 @@ import seaborn as sns
 # ============================================================
 # المسارات
 # ============================================================
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
+BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
 TRAIN_PATH    = os.path.join(BASE_DIR, 'train.csv')
 WEATHER_PATH  = os.path.join(BASE_DIR, 'weather_train.csv')
 BUILDING_PATH = os.path.join(BASE_DIR, 'building_metadata.csv')
@@ -24,14 +23,12 @@ def load_data(train_path, weather_path, building_path, n_buildings=150, seed=42)
     df_m = pd.read_csv(building_path)
     df_w = pd.read_csv(weather_path)
 
-    # اختيار المباني الأكتر اكتمالاً
     building_counts = df_t.groupby('building_id')['meter_reading'].count().reset_index()
     building_counts.columns = ['building_id', 'row_count']
     complete_buildings = building_counts[building_counts['row_count'] >= 8000]
 
     np.random.seed(seed)
     selected_ids = complete_buildings['building_id'].sample(n_buildings).values
-
     df_t = df_t[df_t['building_id'].isin(selected_ids)]
 
     df = df_t.merge(df_m, on='building_id', how='left')
@@ -47,12 +44,15 @@ def load_data(train_path, weather_path, building_path, n_buildings=150, seed=42)
 # ============================================================
 def explore_data(df):
     print("=" * 60)
-    print("Missing Values")
+    print("Missing Values Report")
     print("=" * 60)
-    missing = df.isnull().sum()
+    missing     = df.isnull().sum()
     missing_pct = (missing / len(df) * 100).round(2)
-    missing_df = pd.DataFrame({'count': missing, 'percent': missing_pct})
-    print(missing_df[missing_df['count'] > 0])
+    missing_df  = pd.DataFrame({'count': missing, 'percent': missing_pct})
+    missing_df  = missing_df[missing_df['count'] > 0].sort_values('percent', ascending=False)
+    print(missing_df)
+    print(f"اجمالي الاعمدة فيها missing: {len(missing_df)}")
+    print(f"اجمالي missing values: {missing.sum():,}")
 
     print("\n" + "=" * 60)
     print("meter_reading - احصائيات اساسية")
@@ -90,36 +90,56 @@ def explore_data(df):
 def clean_data(df):
     df['timestamp'] = pd.to_datetime(df['timestamp'])
 
-    # حذف floor_count
-    df.drop(columns=['floor_count'], inplace=True)
-    print("تم حذف floor_count")
+    # --- Sorting + Integrity ---
+    df = df.sort_values(['building_id', 'meter', 'timestamp']).reset_index(drop=True)
+    print("تم الـ sort على building_id, meter, timestamp")
 
-    # year_built الى building_age
+    # --- حذف floor_count ---
+    df.drop(columns=['floor_count'], inplace=True)
+
+    # --- year_built الى building_age ---
     df['building_age'] = 2016 - df['year_built']
     median_age = df['building_age'].median()
     df['building_age'] = df['building_age'].fillna(median_age)
     df.drop(columns=['year_built'], inplace=True)
     print(f"تم تحويل year_built الى building_age | median = {median_age}")
 
-    # interpolation لاعمدة الطقس
+    # --- Missing Values Strategy ---
     weather_cols = ['air_temperature', 'dew_temperature',
                     'sea_level_pressure', 'wind_speed',
                     'wind_direction', 'cloud_coverage']
+
     df = df.sort_values(['site_id', 'timestamp'])
+
+    # missing indicator columns قبل التعبئة
+    for col in weather_cols:
+        if df[col].isnull().sum() > 0:
+            df[f'{col}_missing'] = df[col].isnull().astype(int)
+
+    # interpolation time-based لكل site
     for col in weather_cols:
         df[col] = df.groupby('site_id')[col].transform(
             lambda x: x.interpolate(method='linear', limit_direction='both')
         )
 
-    # تعبئة المتبقي بالـ median
+    # forward fill + backward fill للمتبقي
+    for col in weather_cols:
+        df[col] = df.groupby('site_id')[col].transform(
+            lambda x: x.ffill().bfill()
+        )
+
+    # median للمتبقي بعد كل ده
     for col in ['cloud_coverage', 'sea_level_pressure']:
         df[col] = df[col].fillna(df[col].median())
 
-    # precip_depth_1_hr الناقص = 0
     df['precip_depth_1_hr'] = df['precip_depth_1_hr'].fillna(0)
-    print("تم معالجة missing values في الطقس")
 
-    # حذف zero streaks اكتر من 24 ساعة
+    print("\nMissing Values بعد المعالجة:")
+    missing_after = df.isnull().sum()
+    missing_after = missing_after[missing_after > 0]
+    print("مفيش missing values" if len(missing_after) == 0 else missing_after)
+
+    # --- Zero Streaks ---
     df = df.sort_values(['building_id', 'meter', 'timestamp'])
     df['is_zero'] = (df['meter_reading'] == 0).astype(int)
     df['zero_streak'] = df.groupby(['building_id', 'meter'])['is_zero'].transform(
@@ -130,16 +150,33 @@ def clean_data(df):
     df.drop(columns=['is_zero', 'zero_streak'], inplace=True)
     print(f"تم حذف zero streaks | تم حذف {before - len(df):,} row")
 
-    # capping الـ outliers
-    for meter_type in df['meter'].unique():
-        mask = df['meter'] == meter_type
-        Q3 = df.loc[mask, 'meter_reading'].quantile(0.75)
-        IQR = Q3 - df.loc[mask, 'meter_reading'].quantile(0.25)
-        upper = Q3 + 3 * IQR
-        df.loc[mask, 'meter_reading'] = df.loc[mask, 'meter_reading'].clip(upper=upper)
-    print("تم معالجة outliers بالـ capping")
+    # --- Outliers per meter per season ---
+    df['season'] = df['timestamp'].dt.month.map({
+        12: 'winter', 1: 'winter',  2: 'winter',
+        3:  'spring', 4: 'spring',  5: 'spring',
+        6:  'summer', 7: 'summer',  8: 'summer',
+        9:  'fall',   10: 'fall',   11: 'fall'
+    })
 
-    # اعمدة زمنية
+    meter_name_map = {0: 'electricity', 1: 'chilledwater', 2: 'steam', 3: 'hotwater'}
+    print("\nOutliers per meter per season:")
+    for meter_type in sorted(df['meter'].unique()):
+        for season in ['winter', 'spring', 'summer', 'fall']:
+            mask = (df['meter'] == meter_type) & (df['season'] == season)
+            if mask.sum() == 0:
+                continue
+            Q1    = df.loc[mask, 'meter_reading'].quantile(0.25)
+            Q3    = df.loc[mask, 'meter_reading'].quantile(0.75)
+            upper = Q3 + 3 * (Q3 - Q1)
+            count = (df.loc[mask, 'meter_reading'] > upper).sum()
+            df.loc[mask, 'meter_reading'] = df.loc[mask, 'meter_reading'].clip(upper=upper)
+            print(f"  {meter_name_map[meter_type]} | {season}: upper={upper:.1f} | outliers={count:,}")
+
+    df['meter_reading_log'] = np.log1p(df['meter_reading'])
+    df.drop(columns=['season'], inplace=True)
+    print("تم اضافة meter_reading_log")
+
+    # --- اعمدة زمنية ---
     df['hour']            = df['timestamp'].dt.hour
     df['day_of_week']     = df['timestamp'].dt.dayofweek
     df['month']           = df['timestamp'].dt.month
@@ -149,36 +186,31 @@ def clean_data(df):
     ).astype(int)
     print("تم استنتاج اعمدة الوقت")
 
-    # فلترة شركات ومصانع فقط
+    # --- فلترة شركات ومصانع ---
     factory_types = ['Office', 'Technology/science',
                      'Warehouse/storage', 'Utility', 'Services']
     df = df[df['primary_use'].isin(factory_types)]
-    print(f"تم الفلترة على الشركات والمصانع | المباني: {df['building_id'].nunique()}")
+    print(f"تم الفلترة | المباني: {df['building_id'].nunique()}")
 
-    # occupancy_rate
+    # --- occupancy_rate ---
     def get_occupancy(hour, is_weekend):
         if is_weekend:
             return 0.1
-        if hour < 7:
-            return 0.0
-        elif hour < 9:
-            return 0.4
-        elif hour < 17:
-            return 1.0
-        elif hour < 19:
-            return 0.4
-        else:
-            return 0.0
+        if hour < 7:    return 0.0
+        elif hour < 9:  return 0.4
+        elif hour < 17: return 1.0
+        elif hour < 19: return 0.4
+        else:           return 0.0
 
     df['occupancy_rate'] = df.apply(
         lambda row: get_occupancy(row['hour'], row['is_weekend']), axis=1
     )
-    print("تم اضافة occupancy_rate")
 
-    # التحقق النهائي
-    missing = df.isnull().sum().sum()
-    print(f"\nMissing values المتبقية: {missing}")
-    print(f"الحجم النهائي: {df.shape[0]:,} row x {df.shape[1]} عمود")
+    # --- sort نهائي ---
+    df = df.sort_values(['building_id', 'meter', 'timestamp']).reset_index(drop=True)
+
+    print(f"\nالحجم النهائي: {df.shape[0]:,} row x {df.shape[1]} عمود")
+    print(f"Missing values المتبقية: {df.isnull().sum().sum()}")
     return df
 
 
@@ -187,17 +219,19 @@ def clean_data(df):
 # ============================================================
 def plot_eda(df, plots_dir):
     sns.set_theme(style='whitegrid')
+    df_plot = df.copy()  # نسخة مؤقتة عشان متتأثرش الداتا الاصلية
+
     meter_map = {0: 'Electricity', 1: 'Chilled Water', 2: 'Steam', 3: 'Hot Water'}
-    df['meter_name'] = df['meter'].map(meter_map)
+    df_plot['meter_name'] = df_plot['meter'].map(meter_map)
 
     # رسم 1 - توزيع العدادات
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    df['meter_name'].value_counts().plot(kind='bar', ax=axes[0], color='steelblue')
+    df_plot['meter_name'].value_counts().plot(kind='bar', ax=axes[0], color='steelblue')
     axes[0].set_title('عدد القراءات لكل نوع عداد')
     axes[0].set_xlabel('نوع العداد')
     axes[0].set_ylabel('العدد')
     axes[0].tick_params(axis='x', rotation=45)
-    df.groupby('meter_name')['meter_reading'].mean().plot(kind='bar', ax=axes[1], color='coral')
+    df_plot.groupby('meter_name')['meter_reading'].mean().plot(kind='bar', ax=axes[1], color='coral')
     axes[1].set_title('متوسط الاستهلاك لكل نوع عداد')
     axes[1].set_xlabel('نوع العداد')
     axes[1].set_ylabel('متوسط الاستهلاك (kWh)')
@@ -209,7 +243,7 @@ def plot_eda(df, plots_dir):
 
     # رسم 2 - الوقت
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    df.groupby('hour')['meter_reading'].mean().plot(
+    df_plot.groupby('hour')['meter_reading'].mean().plot(
         ax=axes[0], color='steelblue', marker='o')
     axes[0].set_title('متوسط الاستهلاك على مدار اليوم')
     axes[0].set_xlabel('الساعة')
@@ -217,8 +251,8 @@ def plot_eda(df, plots_dir):
     axes[0].axvspan(8, 18, alpha=0.1, color='green', label='ساعات العمل')
     axes[0].legend()
     day_map = {0:'Mon', 1:'Tue', 2:'Wed', 3:'Thu', 4:'Fri', 5:'Sat', 6:'Sun'}
-    df['day_name'] = df['day_of_week'].map(day_map)
-    df.groupby('day_name')['meter_reading'].mean().reindex(
+    df_plot['day_name'] = df_plot['day_of_week'].map(day_map)
+    df_plot.groupby('day_name')['meter_reading'].mean().reindex(
         ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']).plot(
         kind='bar', ax=axes[1], color='coral')
     axes[1].set_title('متوسط الاستهلاك لكل يوم في الاسبوع')
@@ -232,15 +266,15 @@ def plot_eda(df, plots_dir):
 
     # رسم 3 - الطقس
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    axes[0].scatter(df['air_temperature'], df['meter_reading'],
+    axes[0].scatter(df_plot['air_temperature'], df_plot['meter_reading'],
                     alpha=0.01, color='steelblue', s=1)
     axes[0].set_title('علاقة درجة الحرارة بالاستهلاك')
     axes[0].set_xlabel('درجة الحرارة (C)')
     axes[0].set_ylabel('الاستهلاك (kWh)')
     month_map = {1:'Jan', 2:'Feb', 3:'Mar', 4:'Apr', 5:'May', 6:'Jun',
                  7:'Jul', 8:'Aug', 9:'Sep', 10:'Oct', 11:'Nov', 12:'Dec'}
-    df['month_name'] = df['month'].map(month_map)
-    df.groupby('month_name')['meter_reading'].mean().reindex(
+    df_plot['month_name'] = df_plot['month'].map(month_map)
+    df_plot.groupby('month_name')['meter_reading'].mean().reindex(
         list(month_map.values())).plot(kind='bar', ax=axes[1], color='coral')
     axes[1].set_title('متوسط الاستهلاك لكل شهر')
     axes[1].set_xlabel('الشهر')
@@ -253,14 +287,14 @@ def plot_eda(df, plots_dir):
 
     # رسم 4 - نوع المبنى والـ correlation
     fig, axes = plt.subplots(1, 2, figsize=(16, 6))
-    df.groupby('primary_use')['meter_reading'].mean().sort_values().plot(
+    df_plot.groupby('primary_use')['meter_reading'].mean().sort_values().plot(
         kind='barh', ax=axes[0], color='steelblue')
     axes[0].set_title('متوسط الاستهلاك لكل نوع مبنى')
     axes[0].set_xlabel('متوسط الاستهلاك (kWh)')
     numeric_cols = ['meter_reading', 'air_temperature', 'dew_temperature',
                     'wind_speed', 'square_feet', 'building_age',
                     'hour', 'is_working_hour', 'is_weekend', 'occupancy_rate']
-    sns.heatmap(df[numeric_cols].corr(), annot=True, fmt='.2f',
+    sns.heatmap(df_plot[numeric_cols].corr(), annot=True, fmt='.2f',
                 cmap='coolwarm', ax=axes[1], annot_kws={'size': 8})
     axes[1].set_title('Correlation Matrix')
     plt.tight_layout()
