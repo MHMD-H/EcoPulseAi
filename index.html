@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Carbon Intelligence Dashboard — Energy Optimization & Carbon Analytics</title>
+  <meta name="description" content="AI-powered ESG and Carbon Footprint Dashboard for energy consumption analysis, anomaly detection, and smart recommendations." />
+ 
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+ 
+  <!-- Design System -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+ 
+<!-- ════════════════════════════════════════════════════════
+     SIDEBAR
+     ════════════════════════════════════════════════════════ -->
+<aside class="sidebar">
+  <div class="sidebar-logo">
+    <div class="logo-mark">🌿</div>
+    <h2>Carbon AI</h2>
+    <p>ESG Intelligence Platform</p>
+  </div>
+ 
+  <div class="sidebar-section-label">Navigation</div>
+ 
+  <div class="nav-item active" data-section="section-kpi">
+    <span class="nav-icon">📊</span> KPI Overview
+  </div>
+  <div class="nav-item" data-section="section-timeseries">
+    <span class="nav-icon">📈</span> Time Series
+  </div>
+  <div class="nav-item" data-section="section-co2">
+    <span class="nav-icon">🌍</span> CO₂ Analytics
+  </div>
+  <div class="nav-item" data-section="section-intelligence">
+    <span class="nav-icon">🧠</span> Intelligence
+  </div>
+  <div class="nav-item" data-section="section-anomalies">
+    <span class="nav-icon">🚨</span> Anomalies
+  </div>
+  <div class="nav-item" data-section="section-recs">
+    <span class="nav-icon">💡</span> Recommendations
+  </div>
+  <div class="nav-item" data-section="section-insights">
+    <span class="nav-icon">🤖</span> AI Insights
+  </div>
+  <div class="nav-item" data-section="section-dq">
+    <span class="nav-icon">📦</span> Data Quality
+  </div>
+ 
+  <div class="sidebar-footer">
+    <div class="sidebar-status">
+      <div class="pulse-dot"></div>
+      Live — Updated now
+    </div>
+    <button class="btn-icon" id="refreshBtn" title="Refresh data" style="width:100%;border-radius:6px;font-size:0.75rem;gap:6px;display:flex;align-items:center;justify-content:center;">
+      ↻ Refresh
+    </button>
+    <button class="btn-icon" id="exportBtn" title="Export report" style="width:100%;border-radius:6px;font-size:0.75rem;gap:6px;display:flex;align-items:center;justify-content:center;">
+      ⬇ Export Report
+    </button>
+  </div>
+</aside>
+ 
+ 
+<!-- ════════════════════════════════════════════════════════
+     MAIN WRAPPER
+     ════════════════════════════════════════════════════════ -->
+<div class="main-wrapper">
+ 
+  <!-- ── STICKY HEADER ── -->
+  <header class="header">
+    <div class="header-title-block">
+      <h1>AI Carbon Intelligence Dashboard</h1>
+      <p>Energy Optimization &amp; Carbon Analytics</p>
+    </div>
+ 
+    <div class="header-controls">
+      <!-- Date Range -->
+      <div class="header-date-group">
+        <span class="date-label">From</span>
+        <input type="date" id="dateFrom" />
+        <span class="date-label">To</span>
+        <input type="date" id="dateTo" />
+      </div>
+ 
+      <!-- Building Filter -->
+      <select id="buildingFilter" class="multi-select" multiple size="1"
+              title="Hold Ctrl/Cmd to multi-select buildings">
+        <option value="B01" selected>HQ Tower</option>
+        <option value="B02" selected>Annex North</option>
+        <option value="B03" selected>Data Center</option>
+        <option value="B04" selected>Warehouse West</option>
+        <option value="B05" selected>R&amp;D Campus</option>
+        <option value="B06" selected>Retail Hub</option>
+      </select>
+ 
+      <!-- View Mode -->
+      <button class="mode-btn active" data-mode="overview">📊 Overview</button>
+      <button class="mode-btn"        data-mode="deep">🔬 Deep Analysis</button>
+      <button class="mode-btn"        data-mode="comparison">⚖ Compare</button>
+    </div>
+  </header>
+ 
+ 
+  <!-- ── MAIN CONTENT ── -->
+  <main class="main-content">
+ 
+    <!-- ══════════════════════════════════════════════════
+         1. KPI CARDS
+         ══════════════════════════════════════════════════ -->
+    <section id="section-kpi">
+      <div class="section-title">
+        <span class="title-icon">📊</span>
+        <h2>Key Performance Indicators</h2>
+        <span class="badge">Live</span>
+      </div>
+ 
+      <div class="kpi-grid">
+ 
+        <!-- Energy -->
+        <div class="kpi-card" id="kpiEnergy"
+             style="--card-accent: linear-gradient(90deg,#14b8a6,#3b82f6)">
+          <div class="kpi-card-header">
+            <span class="kpi-label">Total Energy</span>
+            <span class="kpi-icon">⚡</span>
+          </div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-unit">kWh</div>
+          <div class="kpi-footer">
+            <span class="kpi-trend good" id="">—</span>
+            <canvas class="kpi-sparkline" id="kpiEnergySpark"></canvas>
+          </div>
+        </div>
+ 
+        <!-- CO₂ -->
+        <div class="kpi-card" id="kpiCo2"
+             style="--card-accent: linear-gradient(90deg,#f97316,#ef4444)">
+          <div class="kpi-card-header">
+            <span class="kpi-label">Total CO₂</span>
+            <span class="kpi-icon">🌫</span>
+          </div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-unit">kg CO₂</div>
+          <div class="kpi-footer">
+            <span class="kpi-trend bad">—</span>
+            <canvas class="kpi-sparkline" id="kpiCo2Spark"></canvas>
+          </div>
+        </div>
+ 
+        <!-- Avg Consumption -->
+        <div class="kpi-card" id="kpiAvg"
+             style="--card-accent: linear-gradient(90deg,#3b82f6,#a855f7)">
+          <div class="kpi-card-header">
+            <span class="kpi-label">Avg Consumption</span>
+            <span class="kpi-icon">📉</span>
+          </div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-unit">kWh/hr</div>
+          <div class="kpi-footer">
+            <span class="kpi-trend good">—</span>
+            <canvas class="kpi-sparkline" id="kpiAvgSpark"></canvas>
+          </div>
+        </div>
+ 
+        <!-- CO₂ Intensity -->
+        <div class="kpi-card" id="kpiIntensity"
+             style="--card-accent: linear-gradient(90deg,#a855f7,#ec4899)">
+          <div class="kpi-card-header">
+            <span class="kpi-label">CO₂ Intensity</span>
+            <span class="kpi-icon">🏗</span>
+          </div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-unit">kg/sqft</div>
+          <div class="kpi-footer">
+            <span class="kpi-trend bad">—</span>
+          </div>
+        </div>
+ 
+        <!-- Efficiency Score -->
+        <div class="kpi-card" id="kpiEffScore"
+             style="--card-accent: linear-gradient(90deg,#22c55e,#14b8a6)">
+          <div class="kpi-card-header">
+            <span class="kpi-label">Efficiency Score</span>
+            <span class="kpi-icon">🏆</span>
+          </div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-unit">/100</div>
+          <div class="kpi-footer">
+            <span class="kpi-trend good">—</span>
+          </div>
+        </div>
+ 
+        <!-- Anomalies -->
+        <div class="kpi-card" id="kpiAnomalies"
+             style="--card-accent: linear-gradient(90deg,#ef4444,#f97316)">
+          <div class="kpi-card-header">
+            <span class="kpi-label">Anomalies</span>
+            <span class="kpi-icon">🚨</span>
+          </div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-unit">detected</div>
+          <div class="kpi-footer">
+            <span class="kpi-trend bad">—</span>
+          </div>
+        </div>
+ 
+      </div><!-- /.kpi-grid -->
+    </section>
+ 
+ 
+    <!-- ══════════════════════════════════════════════════
+         MODE PANELS
+         ══════════════════════════════════════════════════ -->
+ 
+    <!-- OVERVIEW (default) -->
+    <div id="mode-overview" class="mode-panel">
+ 
+      <!-- ── Time Series ── -->
+      <section id="section-timeseries">
+        <div class="section-title">
+          <span class="title-icon">📈</span>
+          <h2>Energy Consumption — Time Series</h2>
+          <span class="badge">AI Predicted</span>
+        </div>
+        <div class="chart-card">
+          <div class="chart-wrapper chart-h-xl">
+            <canvas id="timeSeriesChart"></canvas>
+          </div>
+          <div style="display:flex;gap:18px;margin-top:12px;flex-wrap:wrap;">
+            <span style="display:flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-muted)"><span style="width:18px;height:2px;background:#14b8a6;display:inline-block;border-radius:2px"></span>Actual</span>
+            <span style="display:flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-muted)"><span style="width:18px;height:2px;background:#3b82f6;display:inline-block;border-radius:2px;border-top:2px dashed #3b82f6"></span>Predicted</span>
+            <span style="display:flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-muted)"><span style="width:10px;height:10px;background:#ef4444;border-radius:50%;display:inline-block"></span>Anomaly</span>
+            <span style="display:flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-muted)"><span style="width:18px;height:8px;background:rgba(59,130,246,0.15);display:inline-block;border-radius:2px"></span>Confidence Band</span>
+          </div>
+        </div>
+      </section>
+ 
+      <!-- ── CO₂ Analytics ── -->
+      <section id="section-co2">
+        <div class="section-title">
+          <span class="title-icon">🌍</span>
+          <h2>CO₂ Analytics</h2>
+        </div>
+ 
+        <div class="chart-card" style="margin-bottom:18px;">
+          <div class="section-title" style="margin-bottom:12px;">
+            <strong>A) CO₂ Trend Over Time</strong>
+          </div>
+          <div class="chart-wrapper chart-h-md">
+            <canvas id="co2TrendChart"></canvas>
+          </div>
+        </div>
+ 
+        <div class="grid-2">
+          <div class="chart-card">
+            <div class="section-title" style="margin-bottom:12px;">
+              <strong>B) CO₂ per Building</strong>
+            </div>
+            <div class="chart-wrapper chart-h-md">
+              <canvas id="co2BarChart"></canvas>
+            </div>
+          </div>
+ 
+          <div class="chart-card">
+            <div class="section-title" style="margin-bottom:12px;">
+              <strong>C) Carbon Intensity (per sqft &amp; occupancy)</strong>
+            </div>
+            <div class="chart-wrapper chart-h-md">
+              <canvas id="intensityChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+ 
+      <!-- ── Intelligence Layer ── -->
+      <section id="section-intelligence">
+        <div class="section-title">
+          <span class="title-icon">🧠</span>
+          <h2>Intelligence Layer</h2>
+        </div>
+ 
+        <div class="grid-2" style="margin-bottom:18px;">
+          <div class="chart-card">
+            <div class="section-title" style="margin-bottom:12px;">
+              <strong>A) Energy Efficiency Scores</strong>
+            </div>
+            <div class="chart-wrapper chart-h-md">
+              <canvas id="efficiencyChart"></canvas>
+            </div>
+          </div>
+ 
+          <div class="chart-card">
+            <div class="section-title" style="margin-bottom:12px;">
+              <strong>B) Behavioral Clustering</strong>
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Building</th>
+                    <th>Energy (kWh)</th>
+                    <th>Score</th>
+                    <th>Cluster</th>
+                  </tr>
+                </thead>
+                <tbody id="clusterTableBody">
+                  <tr><td colspan="4" style="color:var(--text-muted);text-align:center;padding:20px">Loading…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+ 
+        <div class="grid-2-1">
+          <div class="chart-card">
+            <div class="section-title" style="margin-bottom:12px;">
+              <strong>C) Hourly Load Heatmap</strong>
+              <span style="font-size:0.7rem;color:var(--red);margin-left:8px">🔴 = Peak Hours</span>
+            </div>
+            <div class="chart-wrapper chart-h-md">
+              <canvas id="peakHeatmapChart"></canvas>
+            </div>
+          </div>
+ 
+          <div class="chart-card">
+            <div class="section-title" style="margin-bottom:14px;">
+              <strong>🏆 Top Peak Hours</strong>
+            </div>
+            <div class="peak-list" id="peakList"></div>
+          </div>
+        </div>
+      </section>
+ 
+      <!-- ── Anomaly Detection ── -->
+      <section id="section-anomalies">
+        <div class="section-title">
+          <span class="title-icon">🚨</span>
+          <h2>Anomaly Detection</h2>
+          <span class="anomaly-count-badge">🚨 <span id="anomalyCount">0</span> detected</span>
+        </div>
+ 
+        <div class="chart-card">
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Building</th>
+                  <th>Anomaly Score</th>
+                  <th>Severity</th>
+                </tr>
+              </thead>
+              <tbody id="anomalyTableBody">
+                <tr><td colspan="4" style="color:var(--text-muted);text-align:center;padding:20px">Loading…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="font-size:0.68rem;color:var(--text-muted);margin-top:10px">
+            Click a row to drill-down into building details and related recommendations.
+          </p>
+        </div>
+      </section>
+ 
+      <!-- ── Recommendations ── -->
+      <section id="section-recs">
+        <div class="section-title">
+          <span class="title-icon">💡</span>
+          <h2>Smart Recommendation System</h2>
+          <span class="badge">AI Generated</span>
+        </div>
+        <div class="recs-grid" id="recsContainer"></div>
+      </section>
+ 
+      <!-- ── AI Insights ── -->
+      <section id="section-insights">
+        <div class="insights-panel">
+          <div class="insights-header">
+            <span style="font-size:1.3rem">🤖</span>
+            <h2>AI Insights</h2>
+            <span class="ai-badge">✦ AI Generated</span>
+          </div>
+          <div id="insightsList"></div>
+        </div>
+      </section>
+ 
+      <!-- ── Data Quality ── -->
+      <section id="section-dq">
+        <div class="section-title">
+          <span class="title-icon">📦</span>
+          <h2>Data Quality Panel</h2>
+        </div>
+        <div class="dq-grid">
+          <div class="dq-card">
+            <div class="dq-label">Completeness</div>
+            <div class="dq-value" id="dqCompleteness">—</div>
+            <div class="dq-bar-bg"><div class="dq-bar" id="dqBar" style="width:0%"></div></div>
+          </div>
+          <div class="dq-card">
+            <div class="dq-label">Missing Days</div>
+            <div class="dq-value" id="dqMissing">—</div>
+          </div>
+          <div class="dq-card">
+            <div class="dq-label">Last Updated</div>
+            <div class="dq-value" id="dqLastUpdated" style="font-size:0.9rem">—</div>
+          </div>
+          <div class="dq-card">
+            <div class="dq-label">Buildings Loaded</div>
+            <div class="dq-value" id="dqBuildings">—</div>
+          </div>
+        </div>
+      </section>
+ 
+    </div><!-- /#mode-overview -->
+ 
+ 
+    <!-- ══════════════════════════════════════════════════
+         DEEP ANALYSIS MODE
+         ══════════════════════════════════════════════════ -->
+    <div id="mode-deep" class="mode-panel" style="display:none">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px;">
+        <span style="font-size:1.2rem">🔬</span>
+        <h2 style="font-size:1rem;font-weight:700">Deep Analysis Mode</h2>
+        <span class="view-badge">Showing all analytics with extended drill-down</span>
+      </div>
+ 
+      <div class="chart-card" style="margin-bottom:18px;">
+        <div class="section-title" style="margin-bottom:12px;">
+          <strong>📈 Full Time Series — 90 Day Window</strong>
+        </div>
+        <div class="chart-wrapper chart-h-xl">
+          <canvas id="deepTimeSeriesChart"></canvas>
+        </div>
+      </div>
+ 
+      <div class="grid-3" style="margin-bottom:18px;">
+        <div class="chart-card">
+          <div style="margin-bottom:10px;font-weight:700;font-size:0.85rem">🏆 Efficiency Rankings</div>
+          <div class="chart-wrapper chart-h-md"><canvas id="deepEffChart"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div style="margin-bottom:10px;font-weight:700;font-size:0.85rem">🌍 CO₂ by Building</div>
+          <div class="chart-wrapper chart-h-md"><canvas id="deepCo2Bar"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div style="margin-bottom:10px;font-weight:700;font-size:0.85rem">⏰ Hourly Load Profile</div>
+          <div class="chart-wrapper chart-h-md"><canvas id="deepPeakChart"></canvas></div>
+        </div>
+      </div>
+ 
+      <div class="chart-card">
+        <div style="margin-bottom:10px;font-weight:700;font-size:0.85rem">🏗 Carbon Intensity Analysis</div>
+        <div class="chart-wrapper chart-h-md"><canvas id="deepIntensityChart"></canvas></div>
+      </div>
+    </div>
+ 
+ 
+    <!-- ══════════════════════════════════════════════════
+         COMPARISON MODE
+         ══════════════════════════════════════════════════ -->
+    <div id="mode-comparison" class="mode-panel" style="display:none">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px;">
+        <span style="font-size:1.2rem">⚖</span>
+        <h2 style="font-size:1rem;font-weight:700">Comparison Mode</h2>
+      </div>
+ 
+      <div class="comp-controls">
+        <label style="font-size:0.78rem;color:var(--text-muted)">Building A</label>
+        <select id="compareA">
+          <option value="B01">HQ Tower</option>
+          <option value="B02">Annex North</option>
+          <option value="B03">Data Center</option>
+          <option value="B04">Warehouse West</option>
+          <option value="B05">R&amp;D Campus</option>
+          <option value="B06">Retail Hub</option>
+        </select>
+        <span class="comp-vs">vs</span>
+        <label style="font-size:0.78rem;color:var(--text-muted)">Building B</label>
+        <select id="compareB">
+          <option value="B01">HQ Tower</option>
+          <option value="B02">Annex North</option>
+          <option value="B03" selected>Data Center</option>
+          <option value="B04">Warehouse West</option>
+          <option value="B05">R&amp;D Campus</option>
+          <option value="B06">Retail Hub</option>
+        </select>
+      </div>
+ 
+      <div class="grid-1-2" style="margin-bottom:18px;">
+        <div class="chart-card">
+          <div style="margin-bottom:12px;font-weight:700;font-size:0.85rem">📋 Side-by-Side Metrics</div>
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th style="color:var(--teal)">Building A</th>
+                <th style="color:var(--purple)">Building B</th>
+              </tr>
+            </thead>
+            <tbody id="compTableBody">
+              <tr><td colspan="3" style="color:var(--text-muted);text-align:center;padding:20px">Select buildings above</td></tr>
+            </tbody>
+          </table>
+        </div>
+ 
+        <div class="chart-card">
+          <div style="margin-bottom:12px;font-weight:700;font-size:0.85rem">📈 Energy Consumption Trend</div>
+          <div class="chart-wrapper chart-h-lg"><canvas id="compChart"></canvas></div>
+        </div>
+      </div>
+ 
+      <div class="chart-card">
+        <div style="margin-bottom:14px;font-weight:700;font-size:0.85rem">💡 Tailored Recommendations</div>
+        <p style="color:var(--text-secondary);font-size:0.78rem;line-height:1.6">
+          Based on the comparison, the building with the lower efficiency score is the primary target for intervention.
+        </p>
+        <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn-secondary" onclick="document.querySelector('[data-mode=overview]').click();setTimeout(()=>document.getElementById('section-recs').scrollIntoView({behavior:'smooth'}),200)">
+            💡 View All Recommendations →
+          </button>
+          <button class="btn-secondary" onclick="document.querySelector('[data-mode=overview]').click();setTimeout(()=>document.getElementById('section-anomalies').scrollIntoView({behavior:'smooth'}),200)">
+            🚨 View Anomalies →
+          </button>
+        </div>
+      </div>
+    </div>
+ 
+  </main>
+</div>
+ 
+<!-- ── DETAIL PANEL (slide-in) ── -->
+<div class="detail-panel" id="detailPanel"></div>
+ 
+<!-- ── TOAST ── -->
+<div class="toast" id="toast"></div>
+ 
+<!-- ════════════════════════════════════════════════════════
+     SCRIPTS
+     ════════════════════════════════════════════════════════ -->
+ 
+<!-- 1. الداتا الأصلية (وهمية) -->
+<script src="data.js"></script>
+ 
+<!-- 2. الداتا الحقيقية من Python — تلغي الداتا الوهمية -->
+<script src="real_data.js"></script>
+ 
+<!-- 3. كود يدمج الداتا الحقيقية في الداشبورد -->
+<script>
+(function () {
+  // لو real_data.js موجود، حدّث BUILDINGS في ESGData
+  if (typeof REAL_DATA !== 'undefined' && window.ESGData) {
+    console.log('✅ Real data loaded:', REAL_DATA.length, 'rows');
+  }
+}());
+</script>
+ 
+<!-- 4. Charts و App -->
+<script src="charts.js"></script>
+ 
+<script>
+/* Set date-picker defaults to the last 30 days */
+(function () {
+  const now   = new Date();
+  const ago30 = new Date(now); ago30.setDate(ago30.getDate() - 30);
+  const fmt   = d => d.toISOString().slice(0, 10);
+  document.getElementById('dateFrom').value = fmt(ago30);
+  document.getElementById('dateTo').value   = fmt(now);
+}());
+</script>
+ 
+<script src="app.js"></script>
+</body>
+</html>
+ 

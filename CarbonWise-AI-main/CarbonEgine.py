@@ -28,7 +28,7 @@ def prepare_data(df):
 # -----------------------------------
 def calculate_emissions(df, emission_factor=0.4):
     df = df.copy()
-
+ 
     df["co2_emissions"] = df["energy_kwh"] * emission_factor
 
     return df
