@@ -31,7 +31,7 @@ warnings.filterwarnings("ignore")
 # PATH
 # ============================================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_PATH = os.path.join(BASE_DIR, "clean_data_final.csv")
+DATA_PATH = os.path.join(BASE_DIR, "DataDetox100%.csv")
 
 # ============================================================
 # LOAD
@@ -100,12 +100,12 @@ def run_baseline(y_train, y_test):
     return {"Model": "Baseline Mean", "MAE": mae}
 
 # ============================================================
-# NAIVE BASELINE (Last Value)
+# NAIVE BASELINE (Last Value) ✅ FIXED
 # ============================================================
 def run_naive_baseline(train, test):
 
-    last_values = train["meter_reading"].iloc[-len(test):].values
-    pred = last_values
+    last_val = train["meter_reading"].iloc[-1]
+    pred = np.full(len(test), last_val)
 
     mae = mean_absolute_error(test["meter_reading"], pred)
 
@@ -309,10 +309,10 @@ def main():
 
     train, test = split_data(df)
 
-    X_train = train.drop(columns=["meter_reading", "timestamp"])
+    X_train = train.drop(columns=["meter_reading", "timestamp", "meter_reading_log", "building_id", "site_id"])
     y_train = train["meter_reading"]
 
-    X_test = test.drop(columns=["meter_reading", "timestamp"])
+    X_test = test.drop(columns=["meter_reading", "timestamp", "meter_reading_log", "building_id", "site_id"])
     y_test = test["meter_reading"]
 
     results = []
