@@ -1,12 +1,8 @@
 # ============================================================
-# model_pipeline_final.py
-# AI-Driven ESG & Carbon Footprint System
-# مسؤول عن:
-# 1) Model Training
-# 2) Prediction
-# 3) Evaluation
-# 4) Compare Models
-# 5) Error Analysis
+# FINAL CLEAN PIPELINE (Modular + Production)
+# + Log Transform
+# + Naive Baseline
+# + Feature Importance
 # ============================================================
 
 import os
@@ -14,332 +10,295 @@ import warnings
 import numpy as np
 import pandas as pd
 import joblib
+import optuna
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
-from sklearn.preprocessing import StandardScaler, PolynomialFeatures
 from sklearn.pipeline import Pipeline
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
 
-from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
-
 from xgboost import XGBRegressor
+from catboost import CatBoostRegressor
 
 warnings.filterwarnings("ignore")
 
-
 # ============================================================
-# PATHS
+# PATH
 # ============================================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_PATH = os.path.join(BASE_DIR, "clean_data_final.csv")
-
+DATA_PATH = os.path.join(BASE_DIR, "DataDetox100%.csv")
 
 # ============================================================
-# LOAD DATA
+# LOAD
 # ============================================================
 def load_data():
-
     df = pd.read_csv(DATA_PATH)
-
-    print("=" * 60)
-    print("DATA LOADED")
-    print("=" * 60)
-    print(df.shape)
-
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df = df.sort_values("timestamp")
     return df
 
+# ============================================================
+# SPLIT (TIME BASED)
+# ============================================================
+def split_data(df):
+    split = int(len(df) * 0.8)
+    return df.iloc[:split], df.iloc[split:]
 
 # ============================================================
-# PREPARE FEATURES
+# PIPELINE
 # ============================================================
-def prepare_data(df):
+def build_pipeline(model, X):
 
-    y = df["meter_reading"]
+    num_cols = X.select_dtypes(include=np.number).columns.tolist()
+    cat_cols = X.select_dtypes(exclude=np.number).columns.tolist()
 
-    X = df.drop(columns=["meter_reading"])
-
-    if "timestamp" in X.columns:
-        X = X.drop(columns=["timestamp"])
-
-    X = pd.get_dummies(X, columns=["primary_use"], drop_first=True)
-
-    # save columns for future prediction
-    joblib.dump(X.columns.tolist(), "model_columns.pkl")
-
-    return X, y
-
-
-# ============================================================
-# SPLIT DATA
-# ============================================================
-def split_data(X, y):
-
-    return train_test_split(
-        X,
-        y,
-        test_size=0.20,
-        random_state=42
-    )
-
-
-# ============================================================
-# SAFE MAPE
-# ============================================================
-def safe_mape(y_true, y_pred):
-
-    y_true = np.array(y_true)
-    y_pred = np.array(y_pred)
-
-    mask = y_true != 0
-
-    return np.mean(
-        np.abs((y_true[mask] - y_pred[mask]) / y_true[mask])
-    ) * 100
-
-
-# ============================================================
-# EVALUATION
-# ============================================================
-def evaluate(name, y_test, pred):
-
-    mae = mean_absolute_error(y_test, pred)
-    rmse = np.sqrt(mean_squared_error(y_test, pred))
-    mape = safe_mape(y_test, pred)
-
-    print("\n" + "=" * 60)
-    print(name)
-    print("=" * 60)
-    print("MAE :", round(mae, 4))
-    print("RMSE:", round(rmse, 4))
-    print("MAPE:", round(mape, 2), "%")
-
-    return {
-        "Model": name,
-        "MAE": mae,
-        "RMSE": rmse,
-        "MAPE": mape
-    }
-
-
-# ============================================================
-# MODEL 1 - LINEAR
-# ============================================================
-def run_linear(X_train, X_test, y_train, y_test):
-
-    model = Pipeline([
-        ("scaler", StandardScaler()),
-        ("lr", LinearRegression())
+    preprocessor = ColumnTransformer([
+        ("num", StandardScaler(), num_cols),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cat_cols)
     ])
-
-    model.fit(X_train, y_train)
-
-    pred = model.predict(X_test)
-
-    result = evaluate("Linear Regression", y_test, pred)
-
-    joblib.dump(model, "linear.pkl")
-
-    return result, model
-
-
-# ============================================================
-# MODEL 2 - POLYNOMIAL
-# ============================================================
-def run_poly(X_train, X_test, y_train, y_test):
 
     pipe = Pipeline([
-        ("scaler", StandardScaler()),
-        ("poly", PolynomialFeatures()),
-        ("lr", LinearRegression())
+        ("prep", preprocessor),
+        ("model", model)
     ])
 
-    params = {
-        "poly__degree": [2, 3, 4],
-        "poly__include_bias": [False]
-    }
-
-    grid = GridSearchCV(
-        pipe,
-        params,
-        cv=3,
-        scoring="neg_mean_absolute_error",
-        n_jobs=-1
-    )
-
-    grid.fit(X_train, y_train)
-
-    best = grid.best_estimator_
-
-    print("Best Params:", grid.best_params_)
-
-    pred = best.predict(X_test)
-
-    result = evaluate("Polynomial Regression", y_test, pred)
-
-    joblib.dump(best, "polynomial.pkl")
-
-    return result, best
-
+    return pipe
 
 # ============================================================
-# MODEL 3 - RANDOM FOREST
+# METRICS
 # ============================================================
-def run_rf(X_train, X_test, y_train, y_test):
+def evaluate(name, y, pred):
 
-    model = RandomForestRegressor(random_state=42, n_jobs=-1)
+    mae = mean_absolute_error(y, pred)
+    rmse = np.sqrt(mean_squared_error(y, pred))
 
-    params = {
-        "n_estimators": [100, 200, 300],
-        "max_depth": [10, 20, None],
-        "min_samples_split": [2, 5]
-    }
+    print("\n" + "="*50)
+    print(name)
+    print("="*50)
+    print("MAE :", round(mae, 4))
+    print("RMSE:", round(rmse, 4))
 
-    grid = GridSearchCV(
-        model,
-        params,
-        cv=3,
-        scoring="neg_mean_absolute_error",
-        n_jobs=-1
-    )
-
-    grid.fit(X_train, y_train)
-
-    best = grid.best_estimator_
-
-    print("Best Params:", grid.best_params_)
-
-    pred = best.predict(X_test)
-
-    result = evaluate("Random Forest", y_test, pred)
-
-    joblib.dump(best, "random_forest.pkl")
-
-    return result, best
-
+    return {"Model": name, "MAE": mae, "RMSE": rmse}
 
 # ============================================================
-# MODEL 4 - XGBOOST
+# BASELINE (Mean)
 # ============================================================
-def run_xgb(X_train, X_test, y_train, y_test):
+def run_baseline(y_train, y_test):
 
-    model = XGBRegressor(
-        objective="reg:squarederror",
-        random_state=42
-    )
+    mean_val = y_train.mean()
+    pred = np.full(len(y_test), mean_val)
 
-    params = {
-        "n_estimators": [100, 200, 300],
-        "max_depth": [4, 6, 8],
-        "learning_rate": [0.03, 0.05, 0.1]
-    }
+    mae = mean_absolute_error(y_test, pred)
 
-    grid = GridSearchCV(
-        model,
-        params,
-        cv=3,
-        scoring="neg_mean_absolute_error",
-        n_jobs=-1
-    )
+    print("\nBaseline (Mean) MAE:", round(mae, 4))
 
-    grid.fit(X_train, y_train)
+    return {"Model": "Baseline Mean", "MAE": mae}
 
-    best = grid.best_estimator_
+# ============================================================
+# NAIVE BASELINE (Last Value) ✅ FIXED
+# ============================================================
+def run_naive_baseline(train, test):
 
-    print("Best Params:", grid.best_params_)
+    last_val = train["meter_reading"].iloc[-1]
+    pred = np.full(len(test), last_val)
 
-    pred = best.predict(X_test)
+    mae = mean_absolute_error(test["meter_reading"], pred)
 
-    result = evaluate("XGBoost", y_test, pred)
+    print("\nNaive Baseline (Last Value) MAE:", round(mae, 4))
 
-    joblib.dump(best, "xgboost.pkl")
+    return {"Model": "Naive Last", "MAE": mae}
 
-    return result, best
+# ============================================================
+# LOG TRANSFORM
+# ============================================================
+def log_transform(y):
+    return np.log1p(y)
 
+def inverse_log(y):
+    return np.expm1(y)
+
+# ============================================================
+# RANDOM FOREST
+# ============================================================
+def run_random_forest(X_train, y_train, X_test, y_test):
+
+    print("\nRunning Random Forest ...")
+
+    y_train_log = log_transform(y_train)
+
+    def objective(trial):
+        params = {
+            "n_estimators": trial.suggest_int("n_estimators", 100, 300),
+            "max_depth": trial.suggest_int("max_depth", 10, 30)
+        }
+
+        model = RandomForestRegressor(**params, n_jobs=-1)
+        pipe = build_pipeline(model, X_train)
+
+        tscv = TimeSeriesSplit(n_splits=3)
+        scores = []
+
+        for tr, val in tscv.split(X_train):
+            pipe.fit(X_train.iloc[tr], y_train_log.iloc[tr])
+            pred = inverse_log(pipe.predict(X_train.iloc[val]))
+            scores.append(mean_absolute_error(y_train.iloc[val], pred))
+
+        return np.mean(scores)
+
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=15)
+
+    best_model = RandomForestRegressor(**study.best_params, n_jobs=-1)
+
+    pipe = build_pipeline(best_model, X_train)
+    pipe.fit(X_train, y_train_log)
+
+    pred = inverse_log(pipe.predict(X_test))
+
+    joblib.dump(pipe, "rf.pkl")
+
+    return evaluate("Random Forest", y_test, pred), pipe
+
+# ============================================================
+# XGBOOST
+# ============================================================
+def run_xgboost(X_train, y_train, X_test, y_test):
+
+    print("\nRunning XGBoost ...")
+
+    y_train_log = log_transform(y_train)
+
+    def objective(trial):
+        params = {
+            "n_estimators": trial.suggest_int("n_estimators", 100, 300),
+            "max_depth": trial.suggest_int("max_depth", 4, 10),
+            "learning_rate": trial.suggest_float("lr", 0.01, 0.2)
+        }
+
+        model = XGBRegressor(**params, objective="reg:squarederror")
+        pipe = build_pipeline(model, X_train)
+
+        tscv = TimeSeriesSplit(n_splits=3)
+        scores = []
+
+        for tr, val in tscv.split(X_train):
+            pipe.fit(X_train.iloc[tr], y_train_log.iloc[tr])
+            pred = inverse_log(pipe.predict(X_train.iloc[val]))
+            scores.append(mean_absolute_error(y_train.iloc[val], pred))
+
+        return np.mean(scores)
+
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=15)
+
+    best_model = XGBRegressor(**study.best_params, objective="reg:squarederror")
+
+    pipe = build_pipeline(best_model, X_train)
+    pipe.fit(X_train, y_train_log)
+
+    pred = inverse_log(pipe.predict(X_test))
+
+    joblib.dump(pipe, "xgb.pkl")
+
+    return evaluate("XGBoost", y_test, pred), pipe
+
+# ============================================================
+# CATBOOST
+# ============================================================
+def run_catboost(X_train, y_train, X_test, y_test):
+
+    print("\nRunning CatBoost ...")
+
+    y_train_log = log_transform(y_train)
+
+    def objective(trial):
+        params = {
+            "depth": trial.suggest_int("depth", 4, 10),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2),
+            "iterations": trial.suggest_int("iterations", 200, 400)
+        }
+
+        model = CatBoostRegressor(**params, verbose=0)
+        pipe = build_pipeline(model, X_train)
+
+        tscv = TimeSeriesSplit(n_splits=3)
+        scores = []
+
+        for tr, val in tscv.split(X_train):
+            pipe.fit(X_train.iloc[tr], y_train_log.iloc[tr])
+            pred = inverse_log(pipe.predict(X_train.iloc[val]))
+            scores.append(mean_absolute_error(y_train.iloc[val], pred))
+
+        return np.mean(scores)
+
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=15)
+
+    best_model = CatBoostRegressor(**study.best_params, verbose=0)
+
+    pipe = build_pipeline(best_model, X_train)
+    pipe.fit(X_train, y_train_log)
+
+    pred = inverse_log(pipe.predict(X_test))
+
+    joblib.dump(pipe, "cat.pkl")
+
+    return evaluate("CatBoost", y_test, pred), pipe
+
+# ============================================================
+# FEATURE IMPORTANCE
+# ============================================================
+def feature_importance(model, X):
+
+    try:
+        importances = model.named_steps["model"].feature_importances_
+        features = model.named_steps["prep"].get_feature_names_out()
+
+        df = pd.DataFrame({
+            "feature": features,
+            "importance": importances
+        }).sort_values("importance", ascending=False).head(20)
+
+        print("\nTop Features:")
+        print(df)
+
+        plt.figure(figsize=(8,6))
+        sns.barplot(data=df, x="importance", y="feature")
+        plt.title("Feature Importance")
+        plt.savefig("feature_importance.png")
+        plt.close()
+
+    except:
+        print("Feature importance not available")
 
 # ============================================================
 # ERROR ANALYSIS
 # ============================================================
-def error_analysis(best_name, best_model, X_test, y_test):
+def error_analysis(df_test, y_test, pred):
 
-    pred = best_model.predict(X_test)
+    df = df_test.copy()
+    df["pred"] = pred
+    df["error"] = y_test - pred
 
-    errors = y_test - pred
-    abs_errors = np.abs(errors)
+    print("\nTop Errors:")
+    print(df.sort_values("error", key=abs, ascending=False).head(10))
 
-    analysis = pd.DataFrame({
-        "Actual": y_test,
-        "Predicted": pred,
-        "Error": errors,
-        "Abs Error": abs_errors
-    })
-
-    print("\n" + "=" * 60)
-    print("TOP 10 WORST ERRORS")
-    print("=" * 60)
-    print(
-        analysis.sort_values(
-            by="Abs Error",
-            ascending=False
-        ).head(10)
-    )
-
-    # Actual vs Predicted
-    plt.figure(figsize=(8,6))
-    plt.scatter(y_test, pred, alpha=0.3)
-    plt.xlabel("Actual")
-    plt.ylabel("Predicted")
-    plt.title(best_name + " Actual vs Predicted")
-    plt.savefig("actual_vs_predicted.png", dpi=150)
+    plt.figure()
+    df.groupby("hour")["error"].mean().plot()
+    plt.title("Error by Hour")
+    plt.savefig("error_hour.png")
     plt.close()
 
-    # Error Distribution
-    plt.figure(figsize=(8,6))
-    sns.histplot(errors, bins=50, kde=True)
-    plt.title("Error Distribution")
-    plt.savefig("error_distribution.png", dpi=150)
+    plt.figure()
+    df.groupby("month")["error"].mean().plot()
+    plt.title("Error by Month")
+    plt.savefig("error_month.png")
     plt.close()
-
-    # Residual Plot
-    plt.figure(figsize=(8,6))
-    plt.scatter(pred, errors, alpha=0.3)
-    plt.axhline(y=0, linestyle="--")
-    plt.xlabel("Predicted")
-    plt.ylabel("Residual")
-    plt.title("Residual Plot")
-    plt.savefig("residual_plot.png", dpi=150)
-    plt.close()
-
-
-# ============================================================
-# COMPARE MODELS
-# ============================================================
-def compare_models(results, models, X_test, y_test):
-
-    df = pd.DataFrame(results)
-
-    df = df.sort_values(by="MAE", ascending=True)
-
-    print("\n" + "=" * 60)
-    print("FINAL RESULTS")
-    print("=" * 60)
-    print(df)
-
-    df.to_csv("model_results.csv", index=False)
-
-    best_name = df.iloc[0]["Model"]
-
-    best_model = models[best_name]
-
-    joblib.dump(best_model, "best_model.pkl")
-
-    print("\nBEST MODEL =", best_name)
-
-    error_analysis(best_name, best_model, X_test, y_test)
-
 
 # ============================================================
 # MAIN
@@ -348,30 +307,50 @@ def main():
 
     df = load_data()
 
-    X, y = prepare_data(df)
+    train, test = split_data(df)
 
-    X_train, X_test, y_train, y_test = split_data(X, y)
+    X_train = train.drop(columns=["meter_reading", "timestamp", "meter_reading_log", "building_id", "site_id"])
+    y_train = train["meter_reading"]
+
+    X_test = test.drop(columns=["meter_reading", "timestamp", "meter_reading_log", "building_id", "site_id"])
+    y_test = test["meter_reading"]
 
     results = []
     models = {}
 
-    r1, m1 = run_linear(X_train, X_test, y_train, y_test)
+    # Baselines
+    results.append(run_baseline(y_train, y_test))
+    results.append(run_naive_baseline(train, test))
+
+    # Models
+    r1, m1 = run_random_forest(X_train, y_train, X_test, y_test)
     results.append(r1)
-    models["Linear Regression"] = m1
+    models["Random Forest"] = m1
 
-    r2, m2 = run_poly(X_train, X_test, y_train, y_test)
+    r2, m2 = run_xgboost(X_train, y_train, X_test, y_test)
     results.append(r2)
-    models["Polynomial Regression"] = m2
+    models["XGBoost"] = m2
 
-    r3, m3 = run_rf(X_train, X_test, y_train, y_test)
+    r3, m3 = run_catboost(X_train, y_train, X_test, y_test)
     results.append(r3)
-    models["Random Forest"] = m3
+    models["CatBoost"] = m3
 
-    r4, m4 = run_xgb(X_train, X_test, y_train, y_test)
-    results.append(r4)
-    models["XGBoost"] = m4
+    df_results = pd.DataFrame(results).sort_values("MAE")
 
-    compare_models(results, models, X_test, y_test)
+    print("\nFINAL RESULTS:\n", df_results)
+
+    best_name = df_results.iloc[0]["Model"]
+    best_model = models.get(best_name, None)
+
+    if best_model:
+        joblib.dump(best_model, "best_model.pkl")
+
+        print("\nBEST MODEL =", best_name)
+
+        pred = best_model.predict(X_test)
+
+        feature_importance(best_model, X_train)
+        error_analysis(test, y_test, pred)
 
 
 if __name__ == "__main__":
