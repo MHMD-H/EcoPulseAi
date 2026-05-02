@@ -1,4 +1,3 @@
-
 // ============================================================
 //  AI Carbon Intelligence Dashboard — Chart Renderer
 //  Builds all Chart.js instances
@@ -69,13 +68,20 @@ function getCtx(id) {
 function renderTimeSeriesChart(id, daily, anomalyDates) {
   const ctx = getCtx(id); if (!ctx) return;
 
+  // DEBUG: verify data arriving at chart layer
+  console.log('[Charts] renderTimeSeriesChart — daily rows:', daily.length,
+              '| sample predicted:', daily[0]?.predicted,
+              '| anomalyDates size:', anomalyDates.size);
+
   const labels   = daily.map(d => d.date);
   const actuals  = daily.map(d => d.kwh);
   const preds    = daily.map(d => d.predicted);
   const confLow  = daily.map(d => d.confLow);
   const confHigh = daily.map(d => d.confHigh);
 
-  // Anomaly scatter
+  // FIX: anomalyDates is built from a.ts.slice(0,10) in app.js renderTimeSeries()
+  //      daily.date is also YYYY-MM-DD from pt.ts.slice(0,10) in aggregateDaily()
+  //      → they now always align. Mark the daily kwh value at anomaly dates.
   const anomPoints = daily.map(d => anomalyDates.has(d.date) ? d.kwh : null);
 
   const chart = new Chart(ctx, {

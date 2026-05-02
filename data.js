@@ -108,22 +108,19 @@ function _transformApiResponse(records) {
       };
     }
 
-    // ✅ REAL values (بدون fake)
-    const predicted = r.prediction ?? 0;
-
-    const actual = r.waste != null
-      ? predicted + r.waste   // actual = prediction + deviation
-      : predicted;
-
-    const waste = r.waste ?? (actual - predicted);
-
-    const co2 = r.CO2 ?? actual * CO2_FACTOR;
-
-    const isAnomaly = Boolean(r.anomaly_flag);
-
-    const anomalyScore = r.anomaly_score != null
-      ? Math.round(r.anomaly_score * 100)
-      : 0;
+    // ── FIXES ────────────────────────────────────────────────
+    // BUG 1: predicted was falling to 0 when r.waste was null
+    //        because actual = predicted + null = NaN → both lines disappeared
+    // BUG 2: anomaly_score was double-scaled (×100 here + ×100 in app.py) → 8500
+    //        fix: app.py already returns 0-100, just clamp it here
+    // BUG 3: actual was derived from prediction, so when prediction=0 actual=0 too
+    //        fix: use meter_reading (real consumption) as actual
+    const predicted    = Number(r.prediction)    || 0;
+    const actual       = Number(r.meter_reading) || predicted;   // real reading, fallback to prediction
+    const waste        = +(actual - predicted).toFixed(4);
+    const co2          = Number(r.CO2)           || +(actual * CO2_FACTOR).toFixed(4);
+    const isAnomaly    = r.anomaly_flag === 1 || r.anomaly_flag === true;
+    const anomalyScore = Math.min(100, Math.max(0, Math.round(Number(r.anomaly_score) || 0)));
 
     // ✅ push real data
     buildings[bid].series.push({
@@ -227,7 +224,7 @@ function aggregateDaily(buildings, buildingIds, dateFrom, dateTo) {
     buildings[bid].series.forEach(pt => {
       const t = new Date(pt.ts);
       if (t < dateFrom || t > dateTo) return;
-      const day = pt.ts.slice(0, 10);
+      const day = String(pt.ts).slice(0, 10);   // FIX: String() handles null/undefined safely
       if (!map[day]) map[day] = { kwh: 0, co2: 0, predicted: 0, confLow: 0, confHigh: 0 };
       map[day].kwh       += pt.actual;
       map[day].co2       += pt.co2;

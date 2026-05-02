@@ -261,7 +261,8 @@
   //  CHART SECTIONS  (all unchanged — data shape is identical)
   // ─────────────────────────────────────────────────────────
   function renderTimeSeries(daily, anomalies) {
-    const anomalyDates = new Set(anomalies.map(a => a.ts.slice(0, 10)));
+    // FIX: String() wrapper handles cases where a.ts is not a plain string (e.g. Date object)
+    const anomalyDates = new Set(anomalies.map(a => String(a.ts).slice(0, 10)));
     renderTimeSeriesChart('timeSeriesChart', daily, anomalyDates);
   }
 
@@ -431,7 +432,7 @@
   function renderDeepMode() {
     const { daily, buildingStats, statsSel, heatmap, peaks, anomalies } = _cache;
     if (!daily.length) return;
-    const anomalyDates = new Set(anomalies.map(a => a.ts.slice(0, 10)));
+    const anomalyDates = new Set(anomalies.map(a => String(a.ts).slice(0, 10)));
     renderTimeSeriesChart('deepTimeSeriesChart', daily, anomalyDates);
     renderEfficiencyChart('deepEffChart',        statsSel || buildingStats);
     renderCo2BarChart('deepCo2Bar',              statsSel || buildingStats);

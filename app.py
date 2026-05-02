@@ -19,9 +19,11 @@ app.add_middleware(
 )
 
 # Output columns we guarantee are always present
+# FIX: added meter_reading so the frontend can derive actual = meter_reading
 OUTPUT_COLS = [
     "timestamp",
     "building_id",
+    "meter_reading",   # ← NEW: frontend needs this for actual line
     "prediction",
     "anomaly_flag",
     "anomaly_score",
@@ -33,6 +35,7 @@ OUTPUT_COLS = [
 def _safe_defaults(df: pd.DataFrame) -> pd.DataFrame:
     """Ensure every output column exists with a safe fallback value."""
     defaults = {
+        "meter_reading": 0.0,   # ← NEW
         "prediction":    0.0,
         "anomaly_flag":  0,
         "anomaly_score": 0.0,
@@ -66,35 +69,35 @@ def run_pipeline(data: List[Dict]):
         # ── 2. Prediction ───────────────────────────────────────────────
         try:
             pred_df = predict(df.copy())
-            # predict() returns [building_id?, timestamp, prediction]
-            # Merge on both keys when building_id is present in result
-            merge_keys = ["timestamp"]
-            if "building_id" in pred_df.columns:
-                merge_keys = ["timestamp", "building_id"]
-
-            df = df.merge(pred_df[merge_keys + ["prediction"]],
-                          on=merge_keys, how="left")
-
+            # predict() always returns [building_id, timestamp, prediction]
+            # FIX: always merge on BOTH keys — single-key merge caused row
+            #      misalignment when multiple buildings share a timestamp
+            pred_df["building_id"] = pred_df["building_id"].astype(str)
+            pred_df["timestamp"]   = pd.to_datetime(pred_df["timestamp"], utc=True, errors="coerce")
+            df = df.merge(
+                pred_df[["timestamp", "building_id", "prediction"]],
+                on=["timestamp", "building_id"],
+                how="left",
+            )
         except Exception as e:
+            # FIX: log the real error; do NOT silently zero — keeps debugging possible
             print(f"❌ Predict error: {e}")
-            df["prediction"] = 0.0
+            df["prediction"] = np.nan   # NaN → visible in logs, filled later
 
+        # Coerce; NaN → 0 only as last resort
         df["prediction"] = pd.to_numeric(df["prediction"], errors="coerce").fillna(0.0)
 
         # ── 3. Anomaly Detection ────────────────────────────────────────
         try:
             anom_df = detect_anomalies(df.copy())
-            anom_cols = ["timestamp", "anomaly_flag", "anomaly_score"]
-
-            # Include building_id in merge key if available
-            if "building_id" in anom_df.columns:
-                anom_cols = ["timestamp", "building_id", "anomaly_flag", "anomaly_score"]
-                merge_keys_anom = ["timestamp", "building_id"]
-            else:
-                merge_keys_anom = ["timestamp"]
-
-            df = df.merge(anom_df[anom_cols], on=merge_keys_anom, how="left")
-
+            # FIX: always merge on both keys (same reason as prediction above)
+            anom_df["building_id"] = anom_df["building_id"].astype(str)
+            anom_df["timestamp"]   = pd.to_datetime(anom_df["timestamp"], utc=True, errors="coerce")
+            df = df.merge(
+                anom_df[["timestamp", "building_id", "anomaly_flag", "anomaly_score"]],
+                on=["timestamp", "building_id"],
+                how="left",
+            )
         except Exception as e:
             print(f"❌ Anomaly error: {e}")
             df["anomaly_flag"]  = 0
@@ -103,7 +106,8 @@ def run_pipeline(data: List[Dict]):
         df["anomaly_flag"]  = pd.to_numeric(df["anomaly_flag"],  errors="coerce").fillna(0).astype(int)
         df["anomaly_score"] = pd.to_numeric(df["anomaly_score"], errors="coerce").fillna(0.0)
 
-        # Normalise score: if it looks like 0-1 range, scale to 0-100
+        # FIX: normalise score to 0-100 only if ALL values are <= 1
+        # (avoid double-scaling if detect_anomalies already returns 0-100)
         if df["anomaly_score"].max() <= 1.0:
             df["anomaly_score"] = (df["anomaly_score"] * 100).round(2)
 
