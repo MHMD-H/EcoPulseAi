@@ -1,27 +1,32 @@
-
 // ============================================================
-//  AI Carbon Intelligence Dashboard — App Controller v2
+//  AI Carbon Intelligence Dashboard — App Controller (API Version)
 // ============================================================
 
 (function () {
   'use strict';
 
-  const { BUILDINGS, buildDataset, computeKPIs, computeBuildingStats,
-          aggregateDaily, hourlyHeatmap, peakHours, filteredAnomalies,
-          generateRecommendations, generateInsight, computeTrend } = window.ESGData;
+  const {
+    BUILDINGS,
+    // REMOVED: buildDataset
+    // ADDED:   fetchDataset
+    fetchDataset,
+    computeKPIs, computeBuildingStats,
+    aggregateDaily, hourlyHeatmap, peakHours, filteredAnomalies,
+    generateRecommendations, generateInsight, computeTrend,
+  } = window.ESGData;
 
-  const { renderTimeSeriesChart, renderCo2TrendChart, renderCo2BarChart,
-          renderIntensityChart, renderEfficiencyChart, renderPeakHeatmap,
-          renderSparkline, renderComparisonChart, renderSimulationChart,
-          PALETTE } = window.Charts;
+  const {
+    renderTimeSeriesChart, renderCo2TrendChart, renderCo2BarChart,
+    renderIntensityChart, renderEfficiencyChart, renderPeakHeatmap,
+    renderSparkline, renderComparisonChart, renderSimulationChart,
+    PALETTE,
+  } = window.Charts;
 
-  // ── Module-level data cache (populated on each render, used by mode switches)
   let _cache = {
     daily: [], buildingStats: [], heatmap: [], peaks: [], anomalies: [],
     kpis: {}, recs: [], daily_A: [], daily_B: [],
   };
 
-  // ── Application State
   const state = {
     mode:              'overview',
     selectedBuildings: BUILDINGS.map(b => b.id),
@@ -31,22 +36,68 @@
     compareB: 'B03',
   };
 
-  let DS; // full dataset
+  // REMOVED: let DS = buildDataset()  (synchronous fake data)
+  // ADDED:   DS loaded asynchronously from API
+  let DS = null;
+
+  // ─────────────────────────────────────────────────────────
+  //  LOADING STATE HELPERS
+  // ─────────────────────────────────────────────────────────
+  function showLoading(msg = 'Fetching data from AI backend…') {
+    // Dim all KPI values
+    document.querySelectorAll('.kpi-value').forEach(el => {
+      el.style.opacity = '0.3';
+      el.textContent   = '…';
+    });
+
+    // Disable refresh button while loading
+    const btn = document.getElementById('refreshBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Loading…'; }
+
+    showToast(msg);
+  }
+
+  function hideLoading() {
+    const btn = document.getElementById('refreshBtn');
+    if (btn) { btn.disabled = false; btn.textContent = '↻ Refresh'; }
+  }
+
+  function showError(err) {
+    hideLoading();
+    console.error('[ESG Dashboard] API Error:', err);
+
+    // Surface error in every "Loading…" table cell
+    document.querySelectorAll('td[colspan]').forEach(td => {
+      td.textContent = `⚠ Could not load data: ${err.message}`;
+      td.style.color = 'var(--red, #ef4444)';
+    });
+
+    showToast(`⚠ API Error: ${err.message}`);
+  }
 
   // ─────────────────────────────────────────────────────────
   //  INIT
   // ─────────────────────────────────────────────────────────
-  function init() {
-    DS = buildDataset();
+  // REMOVED: function init() { DS = buildDataset(); setupControls(); render(); }
+  // ADDED:   async init that awaits fetchDataset()
+  async function init() {
     setupControls();
-    render();
+    showLoading('Connecting to AI backend…');
+
+    try {
+      DS = await fetchDataset();
+      hideLoading();
+      render();
+      showToast('✓ Data loaded from backend');
+    } catch (err) {
+      showError(err);
+    }
   }
 
   // ─────────────────────────────────────────────────────────
-  //  CONTROLS WIRING
+  //  CONTROLS WIRING  (unchanged except refreshBtn is now async)
   // ─────────────────────────────────────────────────────────
   function setupControls() {
-    // Mode buttons
     document.querySelectorAll('[data-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         state.mode = btn.dataset.mode;
@@ -56,29 +107,25 @@
       });
     });
 
-    // Building multi-select
     const bSel = document.getElementById('buildingFilter');
     bSel.addEventListener('change', () => {
       const sel = Array.from(bSel.selectedOptions).map(o => o.value);
       state.selectedBuildings = sel.length ? sel : BUILDINGS.map(b => b.id);
-      render();
+      if (DS) render();
     });
 
-    // Date pickers
     document.getElementById('dateFrom').addEventListener('change', e => {
-      state.dateFrom = new Date(e.target.value); render();
+      state.dateFrom = new Date(e.target.value); if (DS) render();
     });
     document.getElementById('dateTo').addEventListener('change', e => {
-      state.dateTo = new Date(e.target.value); render();
+      state.dateTo = new Date(e.target.value); if (DS) render();
     });
 
-    // Comparison selectors
     ['compareA', 'compareB'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', () => { state[id] = el.value; renderComparison(); });
     });
 
-    // Sidebar navigation
     document.querySelectorAll('.nav-item[data-section]').forEach(item => {
       item.addEventListener('click', () => {
         document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
@@ -88,14 +135,26 @@
       });
     });
 
-    // Refresh & Export
+    // REMOVED: refreshBtn = render() + showToast
+    // ADDED:   refreshBtn re-fetches from API
     const refreshBtn = document.getElementById('refreshBtn');
-    if (refreshBtn) refreshBtn.addEventListener('click', () => { render(); showToast('✓ Dashboard refreshed'); });
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        showLoading('Refreshing data from AI backend…');
+        try {
+          DS = await fetchDataset();
+          hideLoading();
+          render();
+          showToast('✓ Dashboard refreshed');
+        } catch (err) {
+          showError(err);
+        }
+      });
+    }
 
     const exportBtn = document.getElementById('exportBtn');
     if (exportBtn) exportBtn.addEventListener('click', exportReport);
 
-    // Close detail panel on outside click
     document.addEventListener('click', e => {
       const panel = document.getElementById('detailPanel');
       if (panel && panel.classList.contains('open') &&
@@ -107,26 +166,26 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  MAIN RENDER  — called on every state change
+  //  MAIN RENDER  (unchanged — works on DS regardless of source)
   // ─────────────────────────────────────────────────────────
   function render() {
+    if (!DS) return;
+
     const { dateFrom, dateTo, selectedBuildings } = state;
 
-    const kpis         = computeKPIs(DS.buildings, dateFrom, dateTo);
-    const buildingStats= computeBuildingStats(DS.buildings, dateFrom, dateTo);
-    const statsSel     = buildingStats.filter(b => selectedBuildings.includes(b.id));
-    const daily        = aggregateDaily(DS.buildings, selectedBuildings, dateFrom, dateTo);
-    const heatmap      = hourlyHeatmap(DS.buildings, selectedBuildings, dateFrom, dateTo);
-    const peaks        = peakHours(heatmap);
-    const anomalies    = filteredAnomalies(DS.anomalies, selectedBuildings, dateFrom, dateTo);
-    const recs         = generateRecommendations(statsSel, kpis, anomalies.length);
-    const insights     = generateInsight(kpis, statsSel, anomalies, peaks);
-    const trend        = computeTrend(DS.buildings, selectedBuildings, dateFrom, dateTo);
+    const kpis          = computeKPIs(DS.buildings, dateFrom, dateTo);
+    const buildingStats = computeBuildingStats(DS.buildings, dateFrom, dateTo);
+    const statsSel      = buildingStats.filter(b => selectedBuildings.includes(b.id));
+    const daily         = aggregateDaily(DS.buildings, selectedBuildings, dateFrom, dateTo);
+    const heatmap       = hourlyHeatmap(DS.buildings, selectedBuildings, dateFrom, dateTo);
+    const peaks         = peakHours(heatmap);
+    const anomalies     = filteredAnomalies(DS.anomalies, selectedBuildings, dateFrom, dateTo);
+    const recs          = generateRecommendations(statsSel, kpis, anomalies.length);
+    const insights      = generateInsight(kpis, statsSel, anomalies, peaks);
+    const trend         = computeTrend(DS.buildings, selectedBuildings, dateFrom, dateTo);
 
-    // Populate cache for later use by mode switches
     _cache = { daily, buildingStats, statsSel, heatmap, peaks, anomalies, kpis, recs };
 
-    // Render all sections
     renderKPIs(kpis, anomalies.length, trend, daily);
     renderTimeSeries(daily, anomalies);
     renderCo2Section(daily, statsSel);
@@ -142,31 +201,28 @@
   //  KPI CARDS
   // ─────────────────────────────────────────────────────────
   function renderKPIs(kpis, anomalyCount, trend, daily) {
-    setKPI('kpiEnergy',    fmtNum(kpis.totalKwh),      'kWh',     trend.pct, trend.pct < 0);
-    setKPI('kpiCo2',       fmtNum(kpis.totalCo2),      'kg CO₂',  trend.pct, trend.pct < 0);
-    setKPI('kpiAvg',       kpis.avgConsumption + '',    'kWh/hr',  null,      true);
-    setKPI('kpiIntensity', kpis.co2Intensity.toFixed(4),'kg/sqft', null,      false);
-    setKPI('kpiEffScore',  kpis.efficiencyScore + '',   '/100',    null,      kpis.efficiencyScore >= 60);
-    setKPI('kpiAnomalies', anomalyCount + '',            'detected',null,      anomalyCount === 0);
+    setKPI('kpiEnergy',    fmtNum(kpis.totalKwh),       'kWh',      trend.pct, trend.pct < 0);
+    setKPI('kpiCo2',       fmtNum(kpis.totalCo2),       'kg CO₂',   trend.pct, trend.pct < 0);
+    setKPI('kpiAvg',       kpis.avgConsumption + '',     'kWh/hr',   null,      true);
+    setKPI('kpiIntensity', kpis.co2Intensity.toFixed(4), 'kg/sqft',  null,      false);
+    setKPI('kpiEffScore',  kpis.efficiencyScore + '',    '/100',     null,      kpis.efficiencyScore >= 60);
+    setKPI('kpiAnomalies', anomalyCount + '',             'detected', null,      anomalyCount === 0);
 
-    // Update Efficiency Score card colour based on value
     const effCard = document.getElementById('kpiEffScore');
     if (effCard) {
       const eff = kpis.efficiencyScore;
-      const accent = eff >= 70
-        ? 'linear-gradient(90deg,#22c55e,#14b8a6)'
-        : eff >= 45
-          ? 'linear-gradient(90deg,#eab308,#f97316)'
-          : 'linear-gradient(90deg,#ef4444,#f97316)';
-      effCard.style.setProperty('--card-accent', accent);
+      effCard.style.setProperty('--card-accent',
+        eff >= 70 ? 'linear-gradient(90deg,#22c55e,#14b8a6)'
+          : eff >= 45 ? 'linear-gradient(90deg,#eab308,#f97316)'
+          : 'linear-gradient(90deg,#ef4444,#f97316)'
+      );
     }
 
-    // Sparklines (last 14 days of data)
     const spark14 = daily.slice(-14);
     if (spark14.length > 1) {
-      renderSparkline('kpiEnergySpark', spark14.map(d => d.kwh),     PALETTE.teal);
-      renderSparkline('kpiCo2Spark',    spark14.map(d => d.co2),     PALETTE.orange);
-      renderSparkline('kpiAvgSpark',    spark14.map(d => d.kwh / 24),PALETTE.blue);
+      renderSparkline('kpiEnergySpark', spark14.map(d => d.kwh),      PALETTE.teal);
+      renderSparkline('kpiCo2Spark',    spark14.map(d => d.co2),      PALETTE.orange);
+      renderSparkline('kpiAvgSpark',    spark14.map(d => d.kwh / 24), PALETTE.blue);
     }
   }
 
@@ -174,7 +230,6 @@
     const card = document.getElementById(id);
     if (!card) return;
 
-    // Animate value change
     const valEl = card.querySelector('.kpi-value');
     if (valEl) { valEl.style.opacity = '0.4'; valEl.textContent = value; setTimeout(() => valEl.style.opacity = '1', 80); }
 
@@ -185,11 +240,9 @@
     if (!badge) return;
 
     if (pct != null) {
-      const arrow = pct >= 0 ? '↑' : '↓';
-      badge.textContent = `${arrow} ${Math.abs(pct)}%`;
+      badge.textContent = `${pct >= 0 ? '↑' : '↓'} ${Math.abs(pct)}%`;
       badge.className   = `kpi-trend ${isGood ? 'good' : 'bad'}`;
     } else {
-      const score = parseInt(value);
       const isEff = id === 'kpiEffScore';
       badge.textContent = isGood
         ? (isEff ? '✓ Efficient' : '✓ Good')
@@ -205,25 +258,19 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  TIME SERIES
+  //  CHART SECTIONS  (all unchanged — data shape is identical)
   // ─────────────────────────────────────────────────────────
   function renderTimeSeries(daily, anomalies) {
     const anomalyDates = new Set(anomalies.map(a => a.ts.slice(0, 10)));
     renderTimeSeriesChart('timeSeriesChart', daily, anomalyDates);
   }
 
-  // ─────────────────────────────────────────────────────────
-  //  CO₂ SECTION
-  // ─────────────────────────────────────────────────────────
   function renderCo2Section(daily, statsSel) {
     renderCo2TrendChart('co2TrendChart', daily);
     renderCo2BarChart('co2BarChart', statsSel);
     renderIntensityChart('intensityChart', statsSel);
   }
 
-  // ─────────────────────────────────────────────────────────
-  //  INTELLIGENCE
-  // ─────────────────────────────────────────────────────────
   function renderIntelligence(statsSel, heatmap, peaks) {
     renderEfficiencyChart('efficiencyChart', statsSel);
     renderClusterTable(statsSel);
@@ -268,6 +315,7 @@
 
   // ─────────────────────────────────────────────────────────
   //  ANOMALIES
+  //  CHANGED: building name lookup uses building_id (string) from API
   // ─────────────────────────────────────────────────────────
   function renderAnomalies(anomalies) {
     const tbody = document.getElementById('anomalyTableBody');
@@ -281,8 +329,9 @@
     }
 
     tbody.innerHTML = anomalies.slice(0, 30).map(a => {
-      const bname = BUILDINGS.find(b => b.id === a.building_id)?.name || a.building_id;
-      const sc    = a.anomaly_score;
+      // CHANGED: API uses building_id (could be numeric string or "B01" etc)
+      const bname  = BUILDINGS.find(b => b.id === String(a.building_id))?.name || a.building_id;
+      const sc     = a.anomaly_score;
       const sColor = sc > 85 ? PALETTE.red : sc > 70 ? PALETTE.orange : PALETTE.yellow;
       return `
         <tr class="table-row" onclick="window.App.clickAnomaly('${a.ts}','${a.building_id}')">
@@ -300,12 +349,11 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  RECOMMENDATIONS
+  //  RECOMMENDATIONS & INSIGHTS  (unchanged)
   // ─────────────────────────────────────────────────────────
   function renderRecommendations(recs, kpis) {
     const container = document.getElementById('recsContainer');
     if (!container) return;
-
     container.innerHTML = recs.map(rec => `
       <div class="rec-card priority-${rec.priority.toLowerCase()}" id="rec-${rec.id}"
            onclick="window.App.clickRec('${rec.id}')">
@@ -331,7 +379,6 @@
       </div>
     `).join('');
 
-    // Render simulation doughnuts after DOM paint
     requestAnimationFrame(() => {
       recs.forEach(rec => renderSimulationChart(`simChart-${rec.id}`, rec, kpis.totalKwh));
     });
@@ -341,9 +388,6 @@
     return { Critical: '🔴', High: '🟠', Medium: '🟡', Low: '🟢' }[p] || '⚪';
   }
 
-  // ─────────────────────────────────────────────────────────
-  //  AI INSIGHTS
-  // ─────────────────────────────────────────────────────────
   function renderInsights(insights) {
     const el = document.getElementById('insightsList');
     if (!el) return;
@@ -353,13 +397,13 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  DATA QUALITY
+  //  DATA QUALITY  (unchanged)
   // ─────────────────────────────────────────────────────────
   function renderDataQuality(daily, dateFrom) {
-    const expectedDays  = Math.max(1, Math.ceil((state.dateTo - dateFrom) / 86400000));
-    const completeness  = Math.min(100, Math.round(daily.length / expectedDays * 100));
-    const missing       = Math.max(0, expectedDays - daily.length);
-    const lastUpdated   = daily.length ? new Date(daily[daily.length - 1].date).toLocaleDateString() : '—';
+    const expectedDays = Math.max(1, Math.ceil((state.dateTo - dateFrom) / 86400000));
+    const completeness = Math.min(100, Math.round(daily.length / expectedDays * 100));
+    const missing      = Math.max(0, expectedDays - daily.length);
+    const lastUpdated  = daily.length ? new Date(daily[daily.length - 1].date).toLocaleDateString() : '—';
 
     setText('dqCompleteness', `${completeness}%`);
     setText('dqMissing',      missing);
@@ -373,22 +417,20 @@
   function setText(id, val) { const e = document.getElementById(id); if (e) e.textContent = val; }
 
   // ─────────────────────────────────────────────────────────
-  //  MODE SWITCHING
+  //  MODE SWITCHING  (unchanged)
   // ─────────────────────────────────────────────────────────
   function renderModeContent() {
     document.querySelectorAll('.mode-panel').forEach(p => p.style.display = 'none');
     const panel = document.getElementById(`mode-${state.mode}`);
     if (panel) panel.style.display = 'block';
 
-    if (state.mode === 'deep')       setTimeout(renderDeepMode, 60);
+    if (state.mode === 'deep')       setTimeout(renderDeepMode,   60);
     if (state.mode === 'comparison') setTimeout(renderComparison, 60);
   }
 
-  // ── Deep Analysis — renders its own independent set of canvases
   function renderDeepMode() {
     const { daily, buildingStats, statsSel, heatmap, peaks, anomalies } = _cache;
     if (!daily.length) return;
-
     const anomalyDates = new Set(anomalies.map(a => a.ts.slice(0, 10)));
     renderTimeSeriesChart('deepTimeSeriesChart', daily, anomalyDates);
     renderEfficiencyChart('deepEffChart',        statsSel || buildingStats);
@@ -397,16 +439,13 @@
     renderIntensityChart('deepIntensityChart',   statsSel || buildingStats);
   }
 
-  // ── Comparison Mode
   function renderComparison() {
     const { compareA, compareB, dateFrom, dateTo } = state;
     if (!DS) return;
-
     const dailyA = aggregateDaily(DS.buildings, [compareA], dateFrom, dateTo);
     const dailyB = aggregateDaily(DS.buildings, [compareB], dateFrom, dateTo);
     const nameA  = BUILDINGS.find(b => b.id === compareA)?.name || compareA;
     const nameB  = BUILDINGS.find(b => b.id === compareB)?.name || compareB;
-
     renderComparisonChart('compChart', dailyA, dailyB, nameA, nameB);
     renderComparisonStats(compareA, compareB);
   }
@@ -415,8 +454,6 @@
     const bs = _cache.buildingStats || [];
     const a  = bs.find(b => b.id === idA) || {};
     const b  = bs.find(b => b.id === idB) || {};
-
-    // Determine winner for each metric (greener pill for better value)
     const rows = [
       { label: 'Total Energy (kWh)', va: fmtNum(a.kwh||0), vb: fmtNum(b.kwh||0), aWins: (a.kwh||0) <= (b.kwh||0) },
       { label: 'Total CO₂ (kg)',     va: fmtNum(a.co2||0), vb: fmtNum(b.co2||0), aWins: (a.co2||0) <= (b.co2||0) },
@@ -425,7 +462,6 @@
       { label: 'CO₂ g/sqft',        va: ((a.co2||0)/(a.sqft||1)*1000).toFixed(1), vb: ((b.co2||0)/(b.sqft||1)*1000).toFixed(1), aWins: ((a.co2||0)/(a.sqft||1)) <= ((b.co2||0)/(b.sqft||1)) },
       { label: 'Anomalies',          va: a.anomalyCount||0, vb: b.anomalyCount||0, aWins: (a.anomalyCount||0) <= (b.anomalyCount||0) },
     ];
-
     const tbody = document.getElementById('compTableBody');
     if (!tbody) return;
     tbody.innerHTML = rows.map(r => `
@@ -438,13 +474,12 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  CONTEXT LINKING — Drill-down handlers
+  //  DRILL-DOWN HANDLERS  (unchanged)
   // ─────────────────────────────────────────────────────────
   function clickAnomaly(ts, buildingId) {
-    const bname  = BUILDINGS.find(b => b.id === buildingId)?.name || buildingId;
-    const bStats = (_cache.buildingStats || []).find(b => b.id === buildingId) || {};
+    const bname  = BUILDINGS.find(b => b.id === String(buildingId))?.name || buildingId;
+    const bStats = (_cache.buildingStats || []).find(b => b.id === String(buildingId)) || {};
     const relRec = (_cache.recs || []).find(r => r.explanation && r.explanation.includes('anomal'));
-
     showDetailPanel(`
       <h3>🚨 Anomaly Detail</h3>
       <p><strong>Timestamp:</strong> ${new Date(ts).toLocaleString()}</p>
@@ -462,11 +497,10 @@
   }
 
   function drillBuilding(buildingId) {
-    const meta  = BUILDINGS.find(b => b.id === buildingId) || {};
-    const bs    = (_cache.buildingStats || []).find(b => b.id === buildingId) || {};
-    const anoms = (_cache.anomalies || []).filter(a => a.building_id === buildingId).length;
+    const meta  = BUILDINGS.find(b => b.id === String(buildingId)) || {};
+    const bs    = (_cache.buildingStats || []).find(b => b.id === String(buildingId)) || {};
+    const anoms = (_cache.anomalies || []).filter(a => String(a.building_id) === String(buildingId)).length;
     const effColor = bs.effScore >= 70 ? PALETTE.green : bs.effScore >= 45 ? PALETTE.yellow : PALETTE.red;
-
     showDetailPanel(`
       <h3>🏢 ${bs.name || buildingId}</h3>
       <p style="color:var(--text-muted);font-size:0.72rem;margin-bottom:14px">${meta.type || ''} · ${(meta.sqft||0).toLocaleString()} sqft · ${meta.occupancy||0} occupants</p>
@@ -512,7 +546,7 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  TOAST
+  //  TOAST  (unchanged)
   // ─────────────────────────────────────────────────────────
   function showToast(msg) {
     const toast = document.getElementById('toast');
@@ -523,7 +557,7 @@
   }
 
   // ─────────────────────────────────────────────────────────
-  //  EXPORT
+  //  EXPORT  (unchanged)
   // ─────────────────────────────────────────────────────────
   function exportReport() {
     const { kpis, recs, buildingStats, anomalies } = _cache;
@@ -554,8 +588,8 @@
     ];
 
     const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href     = URL.createObjectURL(blob);
     a.download = `esg_report_${new Date().toISOString().slice(0,10)}.txt`;
     a.click();
     showToast('⬇ Report downloaded');

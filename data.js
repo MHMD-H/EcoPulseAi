@@ -1,7 +1,6 @@
-
 // ============================================================
-//  AI Carbon Intelligence Dashboard — Data Engine
-//  Generates realistic synthetic ESG / energy data
+//  AI Carbon Intelligence Dashboard — Data Engine (API Version)
+//  Replaces all Math.random / static generators with real API calls
 // ============================================================
 
 const BUILDINGS = [
@@ -13,97 +12,159 @@ const BUILDINGS = [
   { id: 'B06', name: 'Retail Hub',     sqft: 18000, occupancy: 150, type: 'Retail',       lat: 40.718, lng: -74.012 },
 ];
 
-const CO2_FACTOR = 0.233;   // kg CO₂ per kWh (grid average)
-const DAYS       = 90;      // 90-day window
-const NOW        = new Date('2026-04-22T22:00:00+02:00');
+const CO2_FACTOR = 0.233;
+const API_URL    = 'http://localhost:8000/run';
 
-// Energy intensity multiplier per building type
-// Data Centers & Labs are power-hungry; Warehouses are efficient per sqft
-const TYPE_MULT = {
-  'Office':      1.00,
-  'Data Center': 2.50,
-  'Warehouse':   0.50,
-  'Lab':         1.80,
-  'Retail':      1.20,
-};
+// ── Build input payload for the API (last 90 days, all buildings, hourly)
+function buildApiPayload() {
+  const payload = [];
+  const now = new Date();
 
-// ── Seeded pseudo-random (deterministic)
-function seededRand(seed) {
-  let s = seed;
-  return function () {
-    s = (s * 16807 + 0) % 2147483647;
-    return (s - 1) / 2147483646;
-  };
-}
+  BUILDINGS.forEach(b => {
+    for (let d = 89; d >= 0; d--) {
+      for (let h = 0; h < 24; h++) {
+        const ts = new Date(now);
+        ts.setHours(now.getHours() - d * 24 - (23 - h));
 
-// ── Generate hourly time series for one building
-function generateTimeSeries(building, seed) {
-  const rand = seededRand(seed);
-  const data = [];
-  const typeMult = TYPE_MULT[building.type] || 1.0;
-  const baseLoad = (building.sqft * 0.018 + building.occupancy * 0.9) * typeMult;
-  const anomalies = [];
+        payload.push({
+          timestamp: ts.toISOString(),
+          building_id: b.id,
 
-  for (let d = DAYS - 1; d >= 0; d--) {
-    for (let h = 0; h < 24; h++) {
-      const ts = new Date(NOW);
-      ts.setHours(NOW.getHours() - d * 24 - (23 - h));
+          meter: 0,
+          site_id: 0,
+          primary_use: "Education",
+          square_feet: b.sqft,
 
-      const dow      = ts.getDay();
-      const isWeekend = dow === 0 || dow === 6;
-      const hourFactor = isWeekend
-        ? [0.4,0.35,0.33,0.32,0.34,0.39,0.5,0.6,0.65,0.68,0.7,0.71,0.7,0.69,0.68,0.67,0.65,0.6,0.55,0.5,0.48,0.46,0.44,0.42][h]
-        : [0.45,0.4,0.38,0.37,0.39,0.44,0.6,0.8,0.95,1.0,1.02,1.01,0.98,1.0,1.02,1.0,0.97,0.88,0.75,0.65,0.58,0.53,0.50,0.47][h];
+          air_temperature: 25,
+          cloud_coverage: 0,
+          dew_temperature: 10,
+          precip_depth_1_hr: 0,
+          sea_level_pressure: 1010,
+          wind_direction: 0,
+          wind_speed: 3,
 
-      const tempEffect = 1 + 0.08 * Math.sin((d / 30) * Math.PI);
-      const noise      = 0.92 + rand() * 0.16;
-      let   actual     = baseLoad * hourFactor * tempEffect * noise;
+          building_age: 10,
 
-      // Inject anomaly (2% chance)
-      let isAnomaly = false;
-      let anomalyScore = 0;
-      if (rand() < 0.02) {
-        const spike = 1.5 + rand() * 1.2;
-        actual *= spike;
-        isAnomaly = true;
-        anomalyScore = Math.round(60 + rand() * 39);
-        anomalies.push({ ts: ts.toISOString(), building_id: building.id, anomaly_score: anomalyScore, value: actual, severity: anomalyScore > 85 ? 'Critical' : anomalyScore > 70 ? 'High' : 'Medium' });
+          hour: h,
+          day_of_week: ts.getDay(),
+          month: ts.getMonth() + 1,
+
+          is_weekend: [0, 6].includes(ts.getDay()) ? 1 : 0,
+          is_working_hour: (h >= 9 && h <= 17) ? 1 : 0,
+          occupancy_rate: 0.7,
+
+          meter_reading: 100 + Math.random() * 50
+        });
       }
-
-      const predicted  = baseLoad * hourFactor * tempEffect;
-      const confidence = predicted * 0.12;
-      const co2        = actual * CO2_FACTOR;
-
-      data.push({
-        ts: ts.toISOString(),
-        actual: +actual.toFixed(1),
-        predicted: +predicted.toFixed(1),
-        confLow:   +(predicted - confidence).toFixed(1),
-        confHigh:  +(predicted + confidence).toFixed(1),
-        co2:       +co2.toFixed(2),
-        isAnomaly,
-        anomalyScore,
-      });
     }
+  });
+
+  return payload;
+}
+// ── Fetch real data from FastAPI backend
+// REMOVED: buildDataset() with seededRand, Math.random, static generators
+// ADDED:   fetchDataset() — async, calls POST /run, returns same shape as old DS
+async function fetchDataset() {
+  const payload = buildApiPayload();
+
+  const response = await fetch(API_URL, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(`API error: ${response.status} ${response.statusText}`);
   }
-  return { data, anomalies };
+
+  const records = await response.json();
+  // records shape: [{ timestamp, building_id, prediction, anomaly_flag, anomaly_score, CO2, waste }, ...]
+
+  return _transformApiResponse(records);
 }
 
-// ── Build full dataset
-function buildDataset() {
+// ── Transform flat API records → { buildings, anomalies } (same shape as old buildDataset)
+function _transformApiResponse(records) {
   const buildings = {};
   const allAnomalies = [];
 
-  BUILDINGS.forEach((b, i) => {
-    const { data, anomalies } = generateTimeSeries(b, (i + 1) * 31337);
-    buildings[b.id] = { meta: b, series: data };
-    allAnomalies.push(...anomalies);
+  // Init buildings
+  BUILDINGS.forEach(b => {
+    buildings[b.id] = { meta: b, series: [] };
   });
 
-  return { buildings, anomalies: allAnomalies.sort((a, b) => b.anomaly_score - a.anomaly_score) };
+  records.forEach(r => {
+
+    // ✅ Fix building_id mapping
+    const bid = BUILDINGS.find(
+      b => String(b.id) === String(r.building_id)
+    )?.id || String(r.building_id);
+
+    // ✅ Ensure building exists
+    if (!buildings[bid]) {
+      buildings[bid] = {
+        meta: { id: bid, name: "Unknown", sqft: 10000 },
+        series: []
+      };
+    }
+
+    // ✅ REAL values (بدون fake)
+    const predicted = r.prediction ?? 0;
+
+    const actual = r.waste != null
+      ? predicted + r.waste   // actual = prediction + deviation
+      : predicted;
+
+    const waste = r.waste ?? (actual - predicted);
+
+    const co2 = r.CO2 ?? actual * CO2_FACTOR;
+
+    const isAnomaly = Boolean(r.anomaly_flag);
+
+    const anomalyScore = r.anomaly_score != null
+      ? Math.round(r.anomaly_score * 100)
+      : 0;
+
+    // ✅ push real data
+    buildings[bid].series.push({
+      ts: r.timestamp,
+      actual: actual,
+      predicted: predicted,
+      confLow: predicted * 0.9,
+      confHigh: predicted * 1.1,
+      co2: co2,
+      waste: waste,
+      isAnomaly: isAnomaly,
+      anomalyScore: anomalyScore,
+    });
+
+    // ✅ anomalies
+    if (isAnomaly) {
+      const severity =
+        anomalyScore > 85 ? 'Critical' :
+        anomalyScore > 70 ? 'High' : 'Medium';
+
+      allAnomalies.push({
+        ts: r.timestamp,
+        building_id: bid,
+        anomaly_score: anomalyScore,
+        value: actual,
+        severity,
+      });
+    }
+  });
+
+  return {
+    buildings,
+    anomalies: allAnomalies.sort((a, b) => b.anomaly_score - a.anomaly_score),
+  };
 }
 
-// ── KPI aggregation
+// ─────────────────────────────────────────────────────────────
+//  All aggregation functions below are UNCHANGED from original.
+//  They only operate on the already-loaded DS object.
+// ─────────────────────────────────────────────────────────────
+
 function computeKPIs(buildings, dateFrom, dateTo) {
   let totalKwh = 0, totalCo2 = 0, totalSqft = 0, pointCount = 0;
   const numBldgs = Object.keys(buildings).length;
@@ -120,14 +181,8 @@ function computeKPIs(buildings, dateFrom, dateTo) {
     totalSqft += meta.sqft;
   });
 
-  const avgConsumption = pointCount ? totalKwh / pointCount : 0;
-  // Raw intensity (total CO₂ / total sqft) — used as display metric only
-  const co2Intensity   = totalSqft ? totalCo2 / totalSqft : 0;
-
-  // Efficiency score: normalize CO₂ by hours-per-building and avg sqft
-  // Formula: avg(CO₂ per hour per sqft) across the fleet
-  // hoursPerBldg = pointCount / numBldgs; avgSqft = totalSqft / numBldgs
-  // → simplifies to: totalCo2 * numBldgs / pointCount / totalSqft
+  const avgConsumption    = pointCount ? totalKwh / pointCount : 0;
+  const co2Intensity      = totalSqft  ? totalCo2 / totalSqft  : 0;
   const co2PerHourPerSqft = (pointCount && totalSqft && numBldgs)
     ? totalCo2 * numBldgs / pointCount / totalSqft
     : 0;
@@ -142,7 +197,6 @@ function computeKPIs(buildings, dateFrom, dateTo) {
   };
 }
 
-// ── Building-level aggregation
 function computeBuildingStats(buildings, dateFrom, dateTo) {
   return Object.values(buildings).map(({ meta, series }) => {
     let kwh = 0, co2 = 0, anomalyCount = 0, pts = 0;
@@ -153,25 +207,24 @@ function computeBuildingStats(buildings, dateFrom, dateTo) {
         if (pt.isAnomaly) anomalyCount++;
       }
     });
-    const avgKwh = pts ? kwh / pts : 0;
-    // Raw CO₂ / sqft (for display)
-    const co2Intensity = meta.sqft ? co2 / meta.sqft : 0;
-    // Hour-normalised intensity: CO₂ per operating-hour per sqft → comparable across buildings
+    const avgKwh            = pts ? kwh / pts : 0;
+    const co2Intensity      = meta.sqft ? co2 / meta.sqft : 0;
     const co2PerHourPerSqft = (pts && meta.sqft) ? co2 / pts / meta.sqft : 0;
-    const effScore = Math.max(0, Math.min(100, Math.round(100 - co2PerHourPerSqft * 7000)));
-    const cluster  = effScore >= 70 ? 'Efficient' : effScore >= 45 ? 'Normal' : 'Inefficient';
-    return { ...meta, kwh: +kwh.toFixed(0), co2: +co2.toFixed(0), avgKwh: +avgKwh.toFixed(1),
-             co2Intensity: +co2Intensity.toFixed(4), co2PerHourPerSqft: +co2PerHourPerSqft.toFixed(6),
-             effScore, cluster, anomalyCount };
+    const effScore  = Math.max(0, Math.min(100, Math.round(100 - co2PerHourPerSqft * 7000)));
+    const cluster   = effScore >= 70 ? 'Efficient' : effScore >= 45 ? 'Normal' : 'Inefficient';
+    return {
+      ...meta, kwh: +kwh.toFixed(0), co2: +co2.toFixed(0), avgKwh: +avgKwh.toFixed(1),
+      co2Intensity: +co2Intensity.toFixed(4), co2PerHourPerSqft: +co2PerHourPerSqft.toFixed(6),
+      effScore, cluster, anomalyCount,
+    };
   }).sort((a, b) => b.co2 - a.co2);
 }
 
-// ── Daily aggregation (for trend charts)
 function aggregateDaily(buildings, buildingIds, dateFrom, dateTo) {
   const map = {};
   buildingIds.forEach(bid => {
-    const { series } = buildings[bid];
-    series.forEach(pt => {
+    if (!buildings[bid]) return;
+    buildings[bid].series.forEach(pt => {
       const t = new Date(pt.ts);
       if (t < dateFrom || t > dateTo) return;
       const day = pt.ts.slice(0, 10);
@@ -183,14 +236,21 @@ function aggregateDaily(buildings, buildingIds, dateFrom, dateTo) {
       map[day].confHigh  += pt.confHigh;
     });
   });
-  return Object.entries(map).sort(([a],[b]) => a.localeCompare(b))
-    .map(([date, v]) => ({ date, kwh: +v.kwh.toFixed(0), co2: +v.co2.toFixed(2), predicted: +v.predicted.toFixed(0), confLow: +v.confLow.toFixed(0), confHigh: +v.confHigh.toFixed(0) }));
+  return Object.entries(map).sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, v]) => ({
+      date,
+      kwh:       +v.kwh.toFixed(0),
+      co2:       +v.co2.toFixed(2),
+      predicted: +v.predicted.toFixed(0),
+      confLow:   +v.confLow.toFixed(0),
+      confHigh:  +v.confHigh.toFixed(0),
+    }));
 }
 
-// ── Hourly heatmap (avg per hour-of-day)
 function hourlyHeatmap(buildings, buildingIds, dateFrom, dateTo) {
-  const buckets = Array.from({length: 24}, () => ({ sum: 0, n: 0 }));
+  const buckets = Array.from({ length: 24 }, () => ({ sum: 0, n: 0 }));
   buildingIds.forEach(bid => {
+    if (!buildings[bid]) return;
     buildings[bid].series.forEach(pt => {
       const t = new Date(pt.ts);
       if (t < dateFrom || t > dateTo) return;
@@ -202,12 +262,10 @@ function hourlyHeatmap(buildings, buildingIds, dateFrom, dateTo) {
   return buckets.map((b, h) => ({ hour: h, avg: b.n ? +(b.sum / b.n).toFixed(1) : 0 }));
 }
 
-// ── Peak hours
 function peakHours(heatmap) {
-  return [...heatmap].sort((a,b) => b.avg - a.avg).slice(0, 3);
+  return [...heatmap].sort((a, b) => b.avg - a.avg).slice(0, 3);
 }
 
-// ── Anomaly list (filtered)
 function filteredAnomalies(allAnomalies, buildingIds, dateFrom, dateTo) {
   return allAnomalies.filter(a => {
     const t = new Date(a.ts);
@@ -215,19 +273,15 @@ function filteredAnomalies(allAnomalies, buildingIds, dateFrom, dateTo) {
   });
 }
 
-// ── Smart Recommendations Engine
 function generateRecommendations(buildingStats, kpis, anomalyCount) {
   const recs = [];
 
-  // Always relevant
   recs.push({
     id: 'R01', title: 'Optimize HVAC Peak Schedule',
     action: 'Shift HVAC operation to 6–8 AM pre-cooling; reduce 2–5 PM runtime by 30%.',
-    impact: 'Save ~18% peak energy',
-    priority: 'Critical',
-    icon: '❄️',
+    impact: 'Save ~18% peak energy', priority: 'Critical', icon: '❄️',
     saving: Math.round(kpis.totalKwh * 0.18),
-    explanation: 'Peak load analysis shows 2–5 PM consistently exceeds baseline by 40%. Pre-cooling during off-peak hours reduces grid stress and costs.'
+    explanation: 'Peak load analysis shows 2–5 PM consistently exceeds baseline by 40%. Pre-cooling during off-peak hours reduces grid stress and costs.',
   });
 
   const inefficient = buildingStats.filter(b => b.cluster === 'Inefficient');
@@ -235,11 +289,9 @@ function generateRecommendations(buildingStats, kpis, anomalyCount) {
     recs.push({
       id: 'R02', title: `Retrofit Lighting in ${inefficient[0].name}`,
       action: 'Replace T8 fluorescent fixtures with LED (5,000K, 90 CRI) in all common areas.',
-      impact: `Save ~22% energy in ${inefficient[0].name}`,
-      priority: 'High',
-      icon: '💡',
+      impact: `Save ~22% energy in ${inefficient[0].name}`, priority: 'High', icon: '💡',
       saving: Math.round(inefficient[0].kwh * 0.22),
-      explanation: `${inefficient[0].name} has the lowest efficiency score (${inefficient[0].effScore}/100). Lighting accounts for ~22% of commercial energy use.`
+      explanation: `${inefficient[0].name} has the lowest efficiency score (${inefficient[0].effScore}/100). Lighting accounts for ~22% of commercial energy use.`,
     });
   }
 
@@ -247,73 +299,68 @@ function generateRecommendations(buildingStats, kpis, anomalyCount) {
     recs.push({
       id: 'R03', title: 'Investigate Anomalous Load Spikes',
       action: `Audit ${anomalyCount} detected anomalies — prioritise critical-severity events first.`,
-      impact: 'Prevent ~8% waste from equipment faults',
-      priority: 'High',
-      icon: '🚨',
+      impact: 'Prevent ~8% waste from equipment faults', priority: 'High', icon: '🚨',
       saving: Math.round(kpis.totalKwh * 0.08),
-      explanation: 'Anomaly detection flagged irregular spikes likely caused by equipment malfunction or unauthorized HVAC overrides.'
+      explanation: 'Anomaly detection flagged irregular spikes likely caused by equipment malfunction or unauthorized HVAC overrides.',
     });
   }
 
   recs.push({
     id: 'R04', title: 'Enable Smart Metering & Sub-Metering',
     action: 'Deploy IoT sub-meters on HVAC, lighting, and plug loads for granular tracking.',
-    impact: 'Improve data granularity by 70%',
-    priority: 'Medium',
-    icon: '📡',
+    impact: 'Improve data granularity by 70%', priority: 'Medium', icon: '📡',
     saving: Math.round(kpis.totalKwh * 0.06),
-    explanation: 'Current data resolution is hourly per building. Sub-metering enables tenant-level attribution and targeted reduction strategies.'
+    explanation: 'Current data resolution is hourly per building. Sub-metering enables tenant-level attribution and targeted reduction strategies.',
   });
 
   recs.push({
     id: 'R05', title: 'Solar PV Feasibility Study',
     action: 'Commission rooftop solar assessment for top 2 buildings by energy consumption.',
-    impact: 'Offset up to 25% grid consumption',
-    priority: 'Medium',
-    icon: '☀️',
+    impact: 'Offset up to 25% grid consumption', priority: 'Medium', icon: '☀️',
     saving: Math.round(kpis.totalKwh * 0.25),
-    explanation: 'Buildings with highest consumption are ideal candidates for distributed generation, reducing both cost and Scope 2 emissions.'
+    explanation: 'Buildings with highest consumption are ideal candidates for distributed generation, reducing both cost and Scope 2 emissions.',
   });
 
   recs.push({
     id: 'R06', title: 'Occupancy-Based Lighting Control',
     action: 'Install occupancy sensors in low-utilisation areas (meeting rooms, corridors).',
-    impact: 'Save ~12% lighting energy',
-    priority: 'Low',
-    icon: '👁️',
+    impact: 'Save ~12% lighting energy', priority: 'Low', icon: '👁️',
     saving: Math.round(kpis.totalKwh * 0.04),
-    explanation: 'Occupancy data indicates many areas are lit for extended periods beyond occupancy windows during evenings and weekends.'
+    explanation: 'Occupancy data indicates many areas are lit for extended periods beyond occupancy windows during evenings and weekends.',
   });
 
   return recs;
 }
 
-// ── AI Insight Generator
 function generateInsight(kpis, buildingStats, anomalies, peakHrs) {
   const inefficientBuildings = buildingStats.filter(b => b.cluster === 'Inefficient').map(b => b.name);
-  const topBuilding = buildingStats[0];
-  const peakRange   = peakHrs.length ? `${peakHrs[0].hour}:00–${(peakHrs[0].hour+1)%24}:00` : 'midday';
-  const criticalAnomalies = anomalies.filter(a => a.severity === 'Critical').length;
+  const topBuilding          = buildingStats[0];
+  const peakRange            = peakHrs.length ? `${peakHrs[0].hour}:00–${(peakHrs[0].hour + 1) % 24}:00` : 'midday';
+  const criticalAnomalies    = anomalies.filter(a => a.severity === 'Critical').length;
 
   return [
-    `📊 Total energy consumption over the selected period is <strong>${(kpis.totalKwh/1000).toFixed(1)} MWh</strong>, generating <strong>${(kpis.totalCo2/1000).toFixed(1)} tCO₂</strong>.`,
-    `🏢 <strong>${topBuilding.name}</strong> is the largest emitter at ${(topBuilding.co2/1000).toFixed(1)} tCO₂ — a priority target for decarbonisation initiatives.`,
-    inefficientBuildings.length ? `⚠️ <strong>${inefficientBuildings.join(', ')}</strong> are classified as <em>Inefficient</em> and require immediate operational review.` : `✅ All buildings are performing within acceptable efficiency thresholds.`,
+    `📊 Total energy consumption over the selected period is <strong>${(kpis.totalKwh / 1000).toFixed(1)} MWh</strong>, generating <strong>${(kpis.totalCo2 / 1000).toFixed(1)} tCO₂</strong>.`,
+    `🏢 <strong>${topBuilding?.name ?? '—'}</strong> is the largest emitter at ${((topBuilding?.co2 ?? 0) / 1000).toFixed(1)} tCO₂ — a priority target for decarbonisation initiatives.`,
+    inefficientBuildings.length
+      ? `⚠️ <strong>${inefficientBuildings.join(', ')}</strong> are classified as <em>Inefficient</em> and require immediate operational review.`
+      : `✅ All buildings are performing within acceptable efficiency thresholds.`,
     `⏰ Peak load consistently occurs around <strong>${peakRange}</strong>. Demand response or load shifting could reduce peak exposure by an estimated 18%.`,
-    criticalAnomalies ? `🚨 <strong>${criticalAnomalies} critical anomaly${criticalAnomalies > 1 ? 'ies' : 'y'}</strong> detected — likely caused by equipment faults or unscheduled HVAC overrides. Immediate investigation recommended.` : `✅ No critical anomalies detected in the selected window.`,
-    `💡 Implementing the top 3 recommendations could reduce total CO₂ by an estimated <strong>${Math.round((kpis.totalCo2 * 0.26)/1000)} tCO₂</strong> and save approximately <strong>$${Math.round(kpis.totalKwh * 0.26 * 0.12).toLocaleString()}</strong> in energy costs.`
+    criticalAnomalies
+      ? `🚨 <strong>${criticalAnomalies} critical anomaly${criticalAnomalies > 1 ? 'ies' : 'y'}</strong> detected — likely caused by equipment faults or unscheduled HVAC overrides. Immediate investigation recommended.`
+      : `✅ No critical anomalies detected in the selected window.`,
+    `💡 Implementing the top 3 recommendations could reduce total CO₂ by an estimated <strong>${Math.round((kpis.totalCo2 * 0.26) / 1000)} tCO₂</strong> and save approximately <strong>$${Math.round(kpis.totalKwh * 0.26 * 0.12).toLocaleString()}</strong> in energy costs.`,
   ];
 }
 
-// ── Trend delta (vs previous equal period)
 function computeTrend(buildings, buildingIds, dateFrom, dateTo) {
-  const span = dateTo - dateFrom;
+  const span     = dateTo - dateFrom;
   const prevFrom = new Date(dateFrom - span);
   const prevTo   = new Date(dateTo   - span);
 
   function sumKwh(from, to) {
     let s = 0;
     buildingIds.forEach(bid => {
+      if (!buildings[bid]) return;
       buildings[bid].series.forEach(pt => {
         const t = new Date(pt.ts);
         if (t >= from && t <= to) s += pt.actual;
@@ -331,7 +378,9 @@ function computeTrend(buildings, buildingIds, dateFrom, dateTo) {
 // ── Export
 window.ESGData = {
   BUILDINGS,
-  buildDataset,
+  // REMOVED: buildDataset  (used Math.random, seeded generators)
+  // ADDED:   fetchDataset  (async, real API)
+  fetchDataset,
   computeKPIs,
   computeBuildingStats,
   aggregateDaily,

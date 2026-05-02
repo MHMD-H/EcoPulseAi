@@ -52,3 +52,4 @@ sample.to_csv(OUTPUT_PATH, index=False)
 
 print("✅ sample_input.csv اتعمل بنجاح")
 print("📁 Path:", OUTPUT_PATH)
+df.to_json("sample_real.json", orient="records")
