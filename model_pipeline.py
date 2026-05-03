@@ -151,7 +151,7 @@ def run_random_forest(X_train, y_train, X_test, y_test):
         return np.mean(scores)
 
     study = optuna.create_study(direction="minimize")
-    study.optimize(objective, n_trials=15)
+    study.optimize(objective, n_trials=5)
 
     best_model = RandomForestRegressor(**study.best_params, n_jobs=-1)
 
@@ -194,7 +194,7 @@ def run_xgboost(X_train, y_train, X_test, y_test):
         return np.mean(scores)
 
     study = optuna.create_study(direction="minimize")
-    study.optimize(objective, n_trials=15)
+    study.optimize(objective, n_trials=5)
 
     best_model = XGBRegressor(**study.best_params, objective="reg:squarederror")
 
@@ -237,7 +237,7 @@ def run_catboost(X_train, y_train, X_test, y_test):
         return np.mean(scores)
 
     study = optuna.create_study(direction="minimize")
-    study.optimize(objective, n_trials=15)
+    study.optimize(objective, n_trials=5)
 
     best_model = CatBoostRegressor(**study.best_params, verbose=0)
 
