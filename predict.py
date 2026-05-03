@@ -7,91 +7,87 @@ import os
 # PATH
 # ==========================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 MODEL_PATH = os.path.join(BASE_DIR, "best_model.pkl")
 
-# ==========================
-# LOAD MODEL (Pipeline كامل)
-# ==========================
 if not os.path.exists(MODEL_PATH):
     raise FileNotFoundError("❌ Model file not found: best_model.pkl")
 
 model = joblib.load(MODEL_PATH)
 
 # ==========================
-# VALIDATION
+# REQUIRED BASIC VALIDATION
 # ==========================
-def validate(df: pd.DataFrame):
-
-    if df.empty:
-        raise ValueError("❌ Input data is empty")
-
-    # تأكد إن timestamp موجود
+def validate(df):
     if "timestamp" not in df.columns:
-        raise ValueError("❌ Missing column: timestamp")
+        raise ValueError("❌ timestamp missing")
 
-    # تحويل timestamp
-    try:
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-    except:
-        raise ValueError("❌ timestamp must be datetime format")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+    return df
 
-    # تأكد مفيش missing values
-    if df.isnull().sum().sum() > 0:
-        raise ValueError("❌ Data contains missing values")
+# ==========================
+# FEATURE ENGINEERING (must match training)
+# ==========================
+def create_features(df):
+
+    if "hour" not in df.columns:
+        df["hour"] = df["timestamp"].dt.hour
+    if "day_of_week" not in df.columns:
+        df["day_of_week"] = df["timestamp"].dt.dayofweek
+    if "month" not in df.columns:
+        df["month"] = df["timestamp"].dt.month
+
+    df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24)
+    df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24)
+
+    df["day_sin"] = np.sin(2 * np.pi * df["day_of_week"] / 7)
+    df["day_cos"] = np.cos(2 * np.pi * df["day_of_week"] / 7)
+
+    df["month_sin"] = np.sin(2 * np.pi * df["month"] / 12)
+    df["month_cos"] = np.cos(2 * np.pi * df["month"] / 12)
 
     return df
 
-
 # ==========================
-# PREDICT FUNCTION
+# PREDICT
 # ==========================
-def predict(df: pd.DataFrame) -> pd.DataFrame:
+def predict(df):
 
-    # 1. validation
-    df = validate(df.copy())
+    df = validate(df)
+    df = create_features(df)
 
-    # 2. شيل الأعمدة اللي مش features
-    X = df.drop(columns=[
-        "meter_reading",   # target
-        "timestamp",       # مش feature
-        "building_id"      # optional
-    ], errors="ignore")
+    df = df.fillna(0)
 
-    # 3. prediction (pipeline بيعمل كل حاجة)
+    # 🔥 IMPORTANT FIX: align exactly with training features
+    X = df.reindex(columns=model.feature_names_in_, fill_value=0)
+
     try:
         pred_log = model.predict(X)
     except Exception as e:
-        raise ValueError(f"❌ Prediction failed: {str(e)}")
+        raise ValueError(f"❌ Prediction failed: {e}")
 
-    # 4. رجّع من log
+    # inverse log transform (same as training)
     pred = np.expm1(pred_log)
 
-    # 5. attach output
-    df["prediction"] = pred.round(2)
+    df["prediction"] = pred
 
-    # 6. output clean
-    output_cols = ["timestamp", "prediction"]
-    if "building_id" in df.columns:
-        output_cols.insert(0, "building_id")
+    # لازم للـ backend merge
+    if "building_id" not in df.columns:
+        df["building_id"] = "UNKNOWN"
 
-    return df[output_cols]
+    return df[["timestamp", "prediction", "meter_reading", "building_id"]]
 
 
 # ==========================
-# RUN (Testing locally)
+# TEST
 # ==========================
 if __name__ == "__main__":
 
-    INPUT_PATH = os.path.join(BASE_DIR, "sample_input.csv")
+    path = os.path.join(BASE_DIR, "sample_input.csv")
 
-    if not os.path.exists(INPUT_PATH):
-        raise FileNotFoundError("❌ sample_input.csv not found")
-
-    df = pd.read_csv(INPUT_PATH)
+    df = pd.read_csv(path)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
 
     result = predict(df)
 
-    print("=" * 50)
-    print("✅ Prediction Results:")
     print(result.tail())
-    print("=" * 50)
