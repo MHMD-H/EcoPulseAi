@@ -20,6 +20,81 @@ const PALETTE = {
   text:       'rgba(255,255,255,0.65)',
 };
 
+const CHART_JS_CDN = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js';
+let chartLoadStarted = false;
+
+function ensureChartLibrary() {
+  if (window.Chart) return true;
+  if (!chartLoadStarted) {
+    chartLoadStarted = true;
+    const script = document.createElement('script');
+    script.src = CHART_JS_CDN;
+    script.async = true;
+    script.onload = () => window.dispatchEvent(new Event('chartjs-ready'));
+    script.onerror = () => window.dispatchEvent(new Event('chartjs-unavailable'));
+    document.head.appendChild(script);
+  }
+  return false;
+}
+
+function renderFallbackChart(id, values, color = PALETTE.teal, type = 'line') {
+  ensureChartLibrary();
+  const el = document.getElementById(id);
+  if (!el) return;
+  const ctx = el.getContext('2d');
+  const rect = el.parentElement?.getBoundingClientRect() || { width: 320, height: 180 };
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.max(220, Math.floor(rect.width));
+  const height = Math.max(120, Math.floor(rect.height));
+  el.width = Math.floor(width * dpr);
+  el.height = Math.floor(height * dpr);
+  el.style.width = `${width}px`;
+  el.style.height = `${height}px`;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const data = (values || []).map(Number).filter(Number.isFinite);
+  if (!data.length) return;
+
+  const pad = 18;
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const span = Math.max(1, max - min);
+
+  ctx.strokeStyle = PALETTE.grid;
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const y = pad + (height - pad * 2) * i / 4;
+    ctx.beginPath();
+    ctx.moveTo(pad, y);
+    ctx.lineTo(width - pad, y);
+    ctx.stroke();
+  }
+
+  if (type === 'bar') {
+    const gap = Math.max(2, (width - pad * 2) / data.length * 0.22);
+    const barW = Math.max(3, (width - pad * 2) / data.length - gap);
+    ctx.fillStyle = color;
+    data.forEach((v, i) => {
+      const h = (height - pad * 2) * ((v - min) / span || 0.05);
+      const x = pad + i * (barW + gap);
+      ctx.fillRect(x, height - pad - h, barW, h);
+    });
+    return;
+  }
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = pad + (width - pad * 2) * (data.length === 1 ? 0 : i / (data.length - 1));
+    const y = height - pad - (height - pad * 2) * ((v - min) / span || 0.5);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
 const CHART_DEFAULTS = {
   responsive:          true,
   maintainAspectRatio: false,
@@ -58,26 +133,31 @@ function destroyChart(id) { if (_charts[id]) { _charts[id].destroy(); delete _ch
 function getCtx(id) {
   const el = document.getElementById(id);
   if (!el) return null;
+  if (!ensureChartLibrary()) {
+    const wrapper = el.closest('.chart-wrapper, .rec-sim-wrap, .kpi-footer');
+    if (wrapper && !wrapper.querySelector('.chart-fallback')) {
+      const fallback = document.createElement('div');
+      fallback.className = 'chart-fallback';
+      fallback.textContent = 'Chart library is loading...';
+      wrapper.appendChild(fallback);
+    }
+    return null;
+  }
+  el.closest('.chart-wrapper, .rec-sim-wrap, .kpi-footer')?.querySelector('.chart-fallback')?.remove();
   destroyChart(id);
   return el.getContext('2d');
 }
 
 // ─────────────────────────────────────────────────────────────
-//  1. TIME-SERIES CHART (energy + prediction + confidence band + anomalies)
+//  1. TIME-SERIES CHART (energy + prediction + anomalies)
 // ─────────────────────────────────────────────────────────────
 function renderTimeSeriesChart(id, daily, anomalyDates) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, daily.map(d => d.kwh), PALETTE.teal, 'line');
   const ctx = getCtx(id); if (!ctx) return;
-
-  // DEBUG: verify data arriving at chart layer
-  console.log('[Charts] renderTimeSeriesChart — daily rows:', daily.length,
-              '| sample predicted:', daily[0]?.predicted,
-              '| anomalyDates size:', anomalyDates.size);
 
   const labels   = daily.map(d => d.date);
   const actuals  = daily.map(d => d.kwh);
   const preds    = daily.map(d => d.predicted);
-  const confLow  = daily.map(d => d.confLow);
-  const confHigh = daily.map(d => d.confHigh);
 
   // FIX: anomalyDates is built from a.ts.slice(0,10) in app.js renderTimeSeries()
   //      daily.date is also YYYY-MM-DD from pt.ts.slice(0,10) in aggregateDaily()
@@ -89,17 +169,6 @@ function renderTimeSeriesChart(id, daily, anomalyDates) {
     data: {
       labels,
       datasets: [
-        // Confidence band (high → low via fill between)
-        {
-          label: 'Conf. Upper', data: confHigh,
-          borderColor: 'transparent', backgroundColor: 'rgba(59,130,246,0.08)',
-          fill: '+1', pointRadius: 0, tension: 0.4, order: 4,
-        },
-        {
-          label: 'Conf. Lower', data: confLow,
-          borderColor: 'transparent', backgroundColor: 'rgba(59,130,246,0.08)',
-          fill: false, pointRadius: 0, tension: 0.4, order: 5,
-        },
         // Predicted
         {
           label: 'Predicted', data: preds,
@@ -127,10 +196,15 @@ function renderTimeSeriesChart(id, daily, anomalyDates) {
         tooltip: {
           callbacks: {
             label: ctx => {
-              if (ctx.dataset.label === 'Conf. Upper' || ctx.dataset.label === 'Conf. Lower') return null;
               const v = ctx.parsed.y;
               if (v == null) return null;
               return `${ctx.dataset.label}: ${v.toLocaleString()} kWh`;
+            },
+            footer: items => {
+              const day = daily[items[0]?.dataIndex];
+              if (!day) return '';
+              const deviation = day.kwh - day.predicted;
+              return `Actual − forecast: ${deviation >= 0 ? '+' : ''}${deviation.toFixed(2)} kWh`;
             }
           }
         }
@@ -145,9 +219,10 @@ function renderTimeSeriesChart(id, daily, anomalyDates) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  2. CO₂ TREND CHART
+//  2. CO2 TREND CHART
 // ─────────────────────────────────────────────────────────────
 function renderCo2TrendChart(id, daily) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, daily.map(d => d.co2), PALETTE.orange, 'line');
   const ctx = getCtx(id); if (!ctx) return;
 
   const labels = daily.map(d => d.date);
@@ -165,7 +240,7 @@ function renderCo2TrendChart(id, daily) {
       labels,
       datasets: [
         {
-          label: 'Daily CO₂ (kg)', data: co2,
+          label: 'Daily CO2 (kg)', data: co2,
           borderColor: PALETTE.orange, backgroundColor: 'rgba(249,115,22,0.12)',
           fill: true, pointRadius: 0, tension: 0.4, borderWidth: 2,
         },
@@ -180,16 +255,17 @@ function renderCo2TrendChart(id, daily) {
       interaction: { mode: 'index', intersect: false },
       scales: {
         x: { ticks: { maxTicksLimit: 12 } },
-        y: { title: { display: true, text: 'kg CO₂', color: PALETTE.text } },
+        y: { title: { display: true, text: 'kg CO2', color: PALETTE.text } },
       },
     }),
   });
 }
 
 // ─────────────────────────────────────────────────────────────
-//  3. CO₂ PER BUILDING BAR
+//  3. CO2 PER BUILDING BAR
 // ─────────────────────────────────────────────────────────────
 function renderCo2BarChart(id, buildingStats) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, buildingStats.map(b => b.co2), PALETTE.orange, 'bar');
   const ctx = getCtx(id); if (!ctx) return;
 
   const sorted = [...buildingStats].sort((a, b) => b.co2 - a.co2);
@@ -204,22 +280,23 @@ function renderCo2BarChart(id, buildingStats) {
     type: 'bar',
     data: {
       labels,
-      datasets: [{ label: 'CO₂ (kg)', data, backgroundColor: colors, borderRadius: 6, borderSkipped: false }],
+      datasets: [{ label: 'CO2 (kg)', data, backgroundColor: colors, borderRadius: 6, borderSkipped: false }],
     },
     options: cfg({
       plugins: { legend: { display: false } },
       scales: {
         x: { ticks: { maxRotation: 30 } },
-        y: { title: { display: true, text: 'kg CO₂', color: PALETTE.text } },
+        y: { title: { display: true, text: 'kg CO2', color: PALETTE.text } },
       },
     }),
   });
 }
 
 // ─────────────────────────────────────────────────────────────
-//  4. CARBON INTENSITY CHART (CO₂/sqft and CO₂/occupancy)
+//  4. CARBON INTENSITY CHART (CO2/sqft and CO2/occupancy)
 // ─────────────────────────────────────────────────────────────
 function renderIntensityChart(id, buildingStats) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, buildingStats.map(b => b.co2 / (b.sqft || 1) * 1000), PALETTE.purple, 'bar');
   const ctx = getCtx(id); if (!ctx) return;
 
   const labels    = buildingStats.map(b => b.name);
@@ -231,16 +308,16 @@ function renderIntensityChart(id, buildingStats) {
     data: {
       labels,
       datasets: [
-        { label: 'CO₂ g/sqft',    data: perSqft,   backgroundColor: PALETTE.purple,  borderRadius: 6, yAxisID: 'y'  },
-        { label: 'CO₂ kg/person', data: perPerson,  backgroundColor: PALETTE.orange,  borderRadius: 6, yAxisID: 'y2' },
+        { label: 'CO2 g/sqft',    data: perSqft,   backgroundColor: PALETTE.purple,  borderRadius: 6, yAxisID: 'y'  },
+        { label: 'CO2 kg/person', data: perPerson,  backgroundColor: PALETTE.orange,  borderRadius: 6, yAxisID: 'y2' },
       ],
     },
     options: cfg({
       interaction: { mode: 'index', intersect: false },
       scales: {
         x: {},
-        y:  { title: { display: true, text: 'g CO₂/sqft',   color: PALETTE.text }, position: 'left'  },
-        y2: { title: { display: true, text: 'kg CO₂/person', color: PALETTE.text }, position: 'right', grid: { drawOnChartArea: false } },
+        y:  { title: { display: true, text: 'g CO2/sqft',   color: PALETTE.text }, position: 'left'  },
+        y2: { title: { display: true, text: 'kg CO2/person', color: PALETTE.text }, position: 'right', grid: { drawOnChartArea: false } },
       },
     }),
   });
@@ -250,6 +327,7 @@ function renderIntensityChart(id, buildingStats) {
 //  5. EFFICIENCY SCORE RADAR / HORIZONTAL BAR
 // ─────────────────────────────────────────────────────────────
 function renderEfficiencyChart(id, buildingStats) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, buildingStats.map(b => b.effScore), PALETTE.green, 'bar');
   const ctx = getCtx(id); if (!ctx) return;
 
   const sorted = [...buildingStats].sort((a,b) => b.effScore - a.effScore);
@@ -269,7 +347,7 @@ function renderEfficiencyChart(id, buildingStats) {
       indexAxis: 'y',
       plugins: { legend: { display: false } },
       scales: {
-        x: { min: 0, max: 100, title: { display: true, text: 'Score (0–100)', color: PALETTE.text } },
+        x: { min: 0, max: 100, title: { display: true, text: 'Score (0-100)', color: PALETTE.text } },
         y: {},
       },
     }),
@@ -280,6 +358,7 @@ function renderEfficiencyChart(id, buildingStats) {
 //  6. PEAK LOAD HEATMAP (bar by hour)
 // ─────────────────────────────────────────────────────────────
 function renderPeakHeatmap(id, heatmap, peaks) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, heatmap.map(h => h.avg), PALETTE.blue, 'bar');
   const ctx = getCtx(id); if (!ctx) return;
 
   const peakSet = new Set(peaks.map(p => p.hour));
@@ -310,6 +389,7 @@ function renderPeakHeatmap(id, heatmap, peaks) {
 //  7. MINI SPARKLINE (KPI card)
 // ─────────────────────────────────────────────────────────────
 function renderSparkline(id, data, color) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, data, color, 'line');
   const ctx = getCtx(id); if (!ctx) return;
 
   _charts[id] = new Chart(ctx, {
@@ -331,6 +411,7 @@ function renderSparkline(id, data, color) {
 //  8. COMPARISON CHART (two buildings side by side)
 // ─────────────────────────────────────────────────────────────
 function renderComparisonChart(id, dailyA, dailyB, labelA, labelB) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, dailyA.map(d => d.kwh), PALETTE.teal, 'line');
   const ctx = getCtx(id); if (!ctx) return;
 
   const labels = dailyA.map(d => d.date);
@@ -358,6 +439,7 @@ function renderComparisonChart(id, dailyA, dailyB, labelA, labelB) {
 //  9. IMPACT SIMULATION DOUGHNUT
 // ─────────────────────────────────────────────────────────────
 function renderSimulationChart(id, rec, totalKwh) {
+  if (!window.Chart && !ensureChartLibrary()) return renderFallbackChart(id, [Math.max(totalKwh - rec.saving, 0), rec.saving], PALETTE.green, 'bar');
   const ctx = getCtx(id); if (!ctx) return;
   const saving  = rec.saving;
   const remaining = totalKwh - saving;
@@ -365,7 +447,7 @@ function renderSimulationChart(id, rec, totalKwh) {
   _charts[id] = new Chart(ctx, {
     type: 'doughnut',
     data: {
-      labels: ['Remaining', 'Saved'],
+      labels: ['Remaining energy', 'Hypothetical reduction'],
       datasets: [{
         data: [remaining, saving],
         backgroundColor: [PALETTE.blueLight, PALETTE.green],

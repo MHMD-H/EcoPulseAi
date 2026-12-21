@@ -1,0 +1,38 @@
+{
+  "artifact": "anomaly_model.pkl",
+  "artifact_sha256": "5bbdd04240b3b00313cb7373f873c5f6cf95497c337298b6652cd255f61ea702",
+  "features": [
+    "meter",
+    "log_reading",
+    "reading_per_sqft",
+    "hour",
+    "air_temperature",
+    "occupancy_rate",
+    "square_feet"
+  ],
+  "train_rows": 380019,
+  "train_buildings": 35,
+  "test_rows": 99056,
+  "test_buildings": 35,
+  "train_end": "2016-10-19 18:00:00+00:00",
+  "test_start": "2016-10-19 19:00:00+00:00",
+  "metrics": {
+    "current": {
+      "synthetic_pairs": 2000,
+      "precision": 0.9319286871961102,
+      "recall": 0.575,
+      "F1": 0.7111935683364254,
+      "reference_flag_rate": 0.042,
+      "observed_flag_rate": 0.04370255209174608
+    },
+    "legacy": {
+      "synthetic_pairs": 2000,
+      "precision": 0.51165096678235,
+      "recall": 0.516,
+      "F1": 0.513816280806572,
+      "reference_flag_rate": 0.4925,
+      "observed_flag_rate": 0.4790522532708771
+    }
+  },
+  "limitations": "Synthetic positive = 10x observed nonzero consumption; original reference rows are not verified normal. Metrics are a controlled stress test, not real-world accuracy. Cleaned data may omit or clip real anomalies."
+}

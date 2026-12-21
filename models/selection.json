@@ -1,0 +1,287 @@
+{
+  "selected": "Random Forest",
+  "selection_metric": "validation MAE",
+  "artifact": "best_model.pkl",
+  "artifact_sha256": "e6cd42b74d452b323caa19f887e0e5097e0ae2b84de9c66d4667d43b127e7ac1",
+  "dataset": "data\\processed\\DataDetox100%.csv",
+  "dataset_sha256": "f77f65e6b39a8a3cf74c239679a07515368a245c75efd7d9eb80b78e940044eb",
+  "features": [
+    "meter",
+    "primary_use",
+    "square_feet",
+    "air_temperature",
+    "cloud_coverage",
+    "dew_temperature",
+    "precip_depth_1_hr",
+    "sea_level_pressure",
+    "wind_direction",
+    "wind_speed",
+    "building_age",
+    "air_temperature_missing",
+    "dew_temperature_missing",
+    "sea_level_pressure_missing",
+    "wind_speed_missing",
+    "wind_direction_missing",
+    "cloud_coverage_missing",
+    "hour",
+    "day_of_week",
+    "month",
+    "is_weekend",
+    "is_working_hour",
+    "occupancy_rate",
+    "lag_1",
+    "lag_24",
+    "lag_168",
+    "rolling_mean_24",
+    "rolling_std_24",
+    "hour_sin",
+    "hour_cos",
+    "day_sin",
+    "day_cos",
+    "month_sin",
+    "month_cos",
+    "temp_x_occupancy",
+    "sqft_x_occupancy",
+    "age_x_meter",
+    "humidity_x_temperature",
+    "lag_1_available",
+    "lag_24_available",
+    "lag_168_available"
+  ],
+  "seed": 42,
+  "optuna_trials": 0,
+  "parameters": {
+    "Mean": {
+      "lag": null
+    },
+    "Previous Reading": {
+      "lag": 1
+    },
+    "Previous Day": {
+      "lag": 24
+    },
+    "Previous Week": {
+      "lag": 168
+    },
+    "Random Forest": {
+      "n_estimators": 64,
+      "max_depth": 14,
+      "max_features": 0.6
+    },
+    "XGBoost": {
+      "n_estimators": 200,
+      "max_depth": 6,
+      "learning_rate": 0.08
+    },
+    "CatBoost": {
+      "iterations": 200,
+      "depth": 6,
+      "learning_rate": 0.08
+    }
+  },
+  "versions": {
+    "numpy": "2.4.2",
+    "pandas": "2.3.3",
+    "scikit-learn": "1.8.0",
+    "joblib": "1.5.3",
+    "xgboost": "3.2.0",
+    "catboost": "1.2.10"
+  },
+  "periods": {
+    "train": {
+      "rows": 280654,
+      "start": "2016-01-01 00:00:00+00:00",
+      "end": "2016-08-07 13:00:00+00:00"
+    },
+    "validation": {
+      "rows": 99365,
+      "start": "2016-08-07 14:00:00+00:00",
+      "end": "2016-10-19 18:00:00+00:00"
+    },
+    "test": {
+      "rows": 99056,
+      "start": "2016-10-19 19:00:00+00:00",
+      "end": "2016-12-31 23:00:00+00:00"
+    }
+  },
+  "lag_coverage": {
+    "1h": 0.9994346632208044,
+    "24h": 0.992054999192376,
+    "168h": 0.9802031174285253
+  },
+  "metrics": [
+    {
+      "split": "validation",
+      "model": "Mean",
+      "rows": 99365,
+      "MAE": 194.8005652977081,
+      "RMSE": 299.8678697601739,
+      "R2": 0.027575495759970647,
+      "WAPE": 94.4946010718491
+    },
+    {
+      "split": "validation",
+      "model": "Previous Reading",
+      "rows": 99365,
+      "MAE": 23.00892573360328,
+      "RMSE": 73.38871855024279,
+      "R2": 0.9417555385201526,
+      "WAPE": 11.161257437656037
+    },
+    {
+      "split": "validation",
+      "model": "Previous Day",
+      "rows": 99365,
+      "MAE": 45.26521765537995,
+      "RMSE": 128.36018774815605,
+      "R2": 0.8218209198703907,
+      "WAPE": 21.95742439575905
+    },
+    {
+      "split": "validation",
+      "model": "Previous Week",
+      "rows": 99365,
+      "MAE": 51.06126435967535,
+      "RMSE": 144.32767003431243,
+      "R2": 0.774734218379117,
+      "WAPE": 24.76899283386482
+    },
+    {
+      "split": "validation",
+      "model": "Random Forest",
+      "rows": 99365,
+      "MAE": 21.435843054795235,
+      "RMSE": 66.65557602680236,
+      "R2": 0.9519526989725063,
+      "WAPE": 10.398180492987894
+    },
+    {
+      "split": "validation",
+      "model": "XGBoost",
+      "rows": 99365,
+      "MAE": 22.2495687173705,
+      "RMSE": 97.73798265020025,
+      "R2": 0.8966946611031582,
+      "WAPE": 10.792905640471234
+    },
+    {
+      "split": "validation",
+      "model": "CatBoost",
+      "rows": 99365,
+      "MAE": 23.689904216663752,
+      "RMSE": 68.75626566513498,
+      "R2": 0.9488764990044465,
+      "WAPE": 11.491589077079
+    },
+    {
+      "split": "test",
+      "model": "Mean",
+      "rows": 99056,
+      "MAE": 215.75482957488225,
+      "RMSE": 390.4921962087611,
+      "R2": 0.23394290755813085,
+      "WAPE": 87.20144493309681
+    },
+    {
+      "split": "test",
+      "model": "Previous Reading",
+      "rows": 99056,
+      "MAE": 28.678495473329644,
+      "RMSE": 101.58198867485596,
+      "R2": 0.948159421286772,
+      "WAPE": 11.590962986595226
+    },
+    {
+      "split": "test",
+      "model": "Previous Day",
+      "rows": 99056,
+      "MAE": 59.78922952167356,
+      "RMSE": 192.636633880108,
+      "R2": 0.8135706947509601,
+      "WAPE": 24.16496175774817
+    },
+    {
+      "split": "test",
+      "model": "Previous Week",
+      "rows": 99056,
+      "MAE": 80.68157487929845,
+      "RMSE": 240.28688054446627,
+      "R2": 0.7099341922781393,
+      "WAPE": 32.60900311161209
+    },
+    {
+      "split": "test",
+      "model": "Random Forest",
+      "rows": 99056,
+      "MAE": 29.932664343117562,
+      "RMSE": 100.0351971919305,
+      "R2": 0.9497261569894531,
+      "WAPE": 12.09785934600051
+    },
+    {
+      "split": "test",
+      "model": "XGBoost",
+      "rows": 99056,
+      "MAE": 30.688054569164436,
+      "RMSE": 104.91205028937794,
+      "R2": 0.9447048337039479,
+      "WAPE": 12.403164767572841
+    },
+    {
+      "split": "test",
+      "model": "CatBoost",
+      "rows": 99056,
+      "MAE": 31.985892339399758,
+      "RMSE": 104.14603473015718,
+      "R2": 0.9455093613613028,
+      "WAPE": 12.927710749121726
+    },
+    {
+      "split": "legacy_test",
+      "model": "Random Forest",
+      "rows": 99056,
+      "MAE": 29.314193391561215,
+      "RMSE": 101.31395795355941,
+      "R2": 0.9484326298865903,
+      "WAPE": 11.847892470491276
+    },
+    {
+      "split": "legacy_test",
+      "model": "XGBoost",
+      "rows": 99056,
+      "MAE": 32.50623246874883,
+      "RMSE": 107.22006026139772,
+      "R2": 0.9422451429234747,
+      "WAPE": 13.138016174151227
+    },
+    {
+      "split": "legacy_test",
+      "model": "CatBoost",
+      "rows": 99056,
+      "MAE": 31.486516719241944,
+      "RMSE": 105.2824032443542,
+      "R2": 0.9443137466087681,
+      "WAPE": 12.725878531841001
+    },
+    {
+      "split": "legacy_test",
+      "model": "Best model",
+      "rows": 99056,
+      "MAE": 29.314193391561215,
+      "RMSE": 101.31395795355941,
+      "R2": 0.9484326298865903,
+      "WAPE": 11.847892470491276
+    }
+  ],
+  "limitations": "Already-cleaned 2016 data; target clipping and dropped zero streaks cannot be reversed. Test period overlaps the earlier review. One-hour-ahead historical replay, with past readings available and weather/context known at target time; no independent future dataset. Recursive 24-hour replay is reported separately.",
+  "candidate_artifacts": {
+    "Mean": "mean.pkl",
+    "Previous Reading": "previous_reading.pkl",
+    "Previous Day": "previous_day.pkl",
+    "Previous Week": "previous_week.pkl",
+    "Random Forest": "best_model.pkl",
+    "XGBoost": "xgboost.pkl",
+    "CatBoost": "catboost.pkl"
+  },
+  "horizon_report": "reports/phase2/horizon_24h_metrics.csv"
+}

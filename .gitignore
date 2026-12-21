@@ -11,7 +11,9 @@ datasets/
 
 # Model files (اختياري لو عندك موديلات)
 *.joblib
-models/
+models/*
+!models/selection.json
+!models/anomaly_selection.json
 
 # Jupyter checkpoints (لو بتستخدم نوتبوك)
 .ipynb_checkpoints/
@@ -19,3 +21,11 @@ models/
 # Python cache
 __pycache__/
 *.pyc
+.vercel
+.env*
+
+# Small reproducibility reports
+!reports/phase2/*.csv
+!reports/phase2/*.json
+catboost_info/
+.pytest_cache/

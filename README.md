@@ -10,7 +10,7 @@ Energy usage data can be difficult to interpret across buildings, time periods, 
 
 - Energy consumption prediction pipeline.
 - Anomaly detection for meter readings.
-- Carbon emission and waste estimation.
+- Carbon emission estimation and signed consumption deviations.
 - Browser-based dashboard for KPIs, time series, CO2 analytics, anomalies, recommendations, and data quality.
 - FastAPI endpoint exposed through `/run`.
 - Vercel deployment configuration for routing static assets and the Python API.
@@ -34,67 +34,70 @@ Additional model-training files in the repository reference CatBoost, XGBoost, O
 ## Project Structure
 
 ```text
-.
-├── api/
-│   └── index.py
-├── catboost_info/
-├── docs/
-├── anomaly_detection.py
-├── app.py
-├── app.js
-├── carbon_engine.py
-├── charts.js
-├── data.js
-├── index.html
-├── model_pipeline.py
-├── predict.py
-├── prepare_sample.py
-├── raw_data.py
-├── style.css
-├── train_anomaly.py
-├── requirements.txt
-├── pyproject.toml
-├── vercel.json
-└── README.md
+api/                  Vercel entry point
+ml/                   Shared data preparation, model strategies, training and inference
+  raw_data.py         Raw cleaning and common chronological features
+  models.py           Strategy registry, factory, baseline and target transformation
+  model_pipeline.py   Training, validation, model selection and evaluation
+  predict.py          Verified artifact loading and forecasting
+  anomaly_detection.py
+  train_anomaly.py
+  prepare_sample.py
+data/
+  raw/                Original source CSVs when available
+  processed/          DataDetox100%.csv
+  samples/            Local sample and historical dashboard data
+models/               Selected and candidate model artifacts plus selection.json
+  legacy/             Original serialized models retained for comparison
+reports/
+  legacy/             Prior plots
+  phase2/             Metrics, grouped metrics, plots and anomaly evaluation
+tests/                ML regression and API contract tests
+docs/                 Technical review and findings
+app.py                FastAPI
+index.html            Dashboard
 ```
 
-See `REPOSITORY_STRUCTURE.md` for the repository organization audit and future cleanup recommendations.
+See [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) for path details.
 
 ## Installation
 
-Create and activate a Python 3.12 environment, then install the listed runtime dependencies:
+Use Python 3.12. Runtime installation:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Usage
+For training and tests:
 
-Run the FastAPI application locally:
+```bash
+uv sync --extra training --extra test
+```
+
+The original processed dataset, local model binaries and demo data are excluded from Git. Place the authorized data in the paths shown above and generate artifacts locally before deployment.
+
+## Usage
 
 ```bash
 uvicorn app:app --reload
 ```
 
-The API exposes a POST endpoint:
+Serve the existing frontend with a local static HTTP server (for example, `python -m http.server 8080`) and open http://localhost:8080. GET /run replays the existing historical electricity sample, and POST /run accepts readings for analysis.
 
-```text
-/run
+## Training and testing
+
+Run these commands from the repository root. Default training uses fixed seeded configurations. Optional Optuna tuning uses chronological folds only.
+
+```bash
+python -m ml.model_pipeline --trials 0
+python -m ml.train_anomaly
+python -m ml.model_pipeline --horizon-only
+python -m pytest -q tests/test_ml_pipeline.py
 ```
 
-Open `index.html` in a browser to view the dashboard interface.
+If raw meter, weather and building CSVs are available under data/raw/, `python -m ml.raw_data` prepares a cleaned dataset with observed zeros and spikes preserved. `python -m ml.prepare_sample` regenerates the demo files from the configured processed dataset.
 
-## Dataset Information
-
-The repository contains references to `DataDetox100%.csv`, sample input data, and generated sample JSON output. The project currently expects several data and model files at the repository root because those paths are referenced directly by scripts.
-
-<!-- Add detailed dataset source, license, and preprocessing notes here. -->
-
-## Model Information
-
-The code references trained model files such as `best_model.pkl` and `anomaly_model.pkl`. Training and preparation scripts are present for model development and sample generation.
-
-<!-- Add model training date, evaluation metrics, and intended usage constraints here. -->
+The trained model is chosen by validation MAE before test evaluation. models/selection.json records its schema, configuration, versions, hashes and metrics. The API loads the selected artifact from the manifest. The current selected Random Forest requires only the runtime dependencies. Before deploying a future XGBoost or CatBoost winner, include that model library in the deployment runtime and recheck the build. Results use retrospective one-hour-ahead prediction with earlier readings available. The separate day-horizon experiment recursively uses forecast rather than observed future readings.
 
 ## Screenshots
 
@@ -106,21 +109,24 @@ The code references trained model files such as `best_model.pkl` and `anomaly_mo
 
 ## Results
 
-<!-- Add verified model results and dashboard output examples here. -->
+The Phase 2 models were trained on 280,654 records and validated on 99,365 records. The held-out historical replay has 99,056 records. Random Forest achieved test R² 0.94973 and MAE 29.93; the previous-reading baseline achieved MAE 28.68.
+
+- [Regression results](reports/phase2/metrics.csv)
+- [Per-meter and building results](reports/phase2/grouped_metrics.csv)
+- [Anomaly stress test](reports/phase2/anomaly_metrics.json)
+- [Recursive day-horizon results](reports/phase2/horizon_24h_metrics.csv)
+
+The 24-hour endpoint replay across two held-out days favored the previous-day baseline (MAE 51.43 versus 64.78 for Random Forest). It is a limited experiment with historical context available.
+
+The anomaly detector achieved F1 0.711 on an injected 10x-consumption stress test. Reference readings are not verified normal, so this is a synthetic metric.
 
 ## Known Limitations
 
-- Several runtime files are expected at the repository root because source files and deployment configuration reference those paths directly.
-- Some generated artifacts and local deployment outputs are present in the working tree and should be reviewed before publishing.
-- Dataset source, model metrics, and deployment demo details are not fully documented yet.
-
-## Future Improvements
-
-- Move data files into a `data/` structure after updating code paths safely.
-- Move trained models into a `models/` directory after updating code paths safely.
-- Move generated plots into `reports/` or `assets/` after updating references safely.
-- Add verified screenshots and a live demo link.
-- Document dataset provenance, model evaluation, and expected input schema.
+- The locally available processed dataset was previously clipped and had some zero streaks removed; raw observations are not available to reverse that preprocessing.
+- The test period overlaps the earlier project review. It is retrospectively held out from Phase 2 selection, not a fresh independent dataset.
+- Weather and operating context at target time are known in the historical replay. Future forecast weather was not available for prospective validation.
+- The dashboard uses 5,455 historical electricity readings for building 32. Emissions factors are illustrative and documented in the interface.
+- Confirm dataset provenance and permission before publicly distributing data files.
 
 ## Author
 

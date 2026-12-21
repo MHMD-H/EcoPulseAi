@@ -1,4 +1,27 @@
-# Repository Structure Report
+# Repository Structure Report — Phase 2
+
+The following is the current ML structure. The original audit is retained below as a historical snapshot.
+
+| Location | Responsibility |
+|---|---|
+| ml/raw_data.py | Shared causal feature generation and raw cleaning |
+| ml/models.py | Strategy registry, factory, baselines and common pipeline |
+| ml/model_pipeline.py | Temporal splits, optional tuning, model selection and metrics |
+| ml/predict.py | Artifact verification and serving predictions |
+| ml/anomaly_detection.py, ml/train_anomaly.py | Detection and chronological detector training |
+| ml/prepare_sample.py | Reproducible historical demo preparation |
+| data/processed/ | Existing source CSV |
+| data/samples/ | Existing demo and local sample |
+| data/raw/ | Place original raw CSVs here when available |
+| models/ | Current selected and candidate models, selection manifest |
+| models/legacy/ | Preserved original model binaries |
+| reports/legacy/ | Preserved original plots |
+| reports/phase2/ | Evaluation results, grouped metrics and new plots |
+| tests/ | Executable regression and API contract tests |
+
+The root application and JavaScript files retain their existing interfaces. Vercel includes only the current runtime model artifacts, selection manifest and demo sample. Removed generated Python cache files, CatBoost diagnostics and one byte-identical duplicate of the selected model. Existing local project/tooling directories and the nested Git repository were preserved.
+
+## Historical audit (before Phase 2)
 
 ## Repository Classification
 

@@ -1,0 +1,7 @@
+{
+  "origins_utc": [
+    "2016-10-20 00:00:00+00:00",
+    "2016-12-31 00:00:00+00:00"
+  ],
+  "method": "Two held-out day origins; recursive predictions replace all unavailable future targets. Historical weather and static context at target time are supplied, an optimistic replay rather than verified future weather forecasts."
+}
