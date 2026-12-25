@@ -1,0 +1,36 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{models/best_model.pkl,models/anomaly_model.pkl,models/selection.json,models/anomaly_selection.json,data/carbonwise.db}",
+      "excludeFiles": "{data/processed/**,data/raw/**,data/customer_databases/**,data/samples/sample_input.csv,data/samples/sample_real.json,models/legacy/**,models/random_forest.pkl,models/xgboost.pkl,models/catboost.pkl,models/mean.pkl,models/previous_reading.pkl,models/previous_day.pkl,models/previous_week.pkl,reports/**,catboost_info/**,CarbonWise-AI/**,__pycache__/**,*.pyc,error_hour.png,error_month.png,feature_importance.png}"
+    }
+  },
+  "routes": [
+    {
+      "src": "/run",
+      "dest": "/api/index.py"
+    },
+    {
+      "src": "/api/(series|anomalies|summary|forecast)",
+      "dest": "/api/index.py"
+    },
+    {
+      "src": "/api/ingestion/(preview|commit)",
+      "dest": "/api/index.py"
+    },
+    {
+      "src": "/(docs|redoc|openapi\\.json)",
+      "dest": "/api/index.py"
+    },
+    {
+      "src": "/(.*\\.(?:js|css|png|jpg|jpeg|gif|svg|ico))",
+      "dest": "/$1"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/index.html"
+    }
+  ]
+}

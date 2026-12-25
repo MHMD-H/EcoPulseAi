@@ -6,15 +6,14 @@ import numpy as np
 import pandas as pd
 
 from backend.adapters import READING_KEY, to_reading_frame
-from backend.schemas import AnalysisResult, ReadingInput
-from backend.carbon_engine import carbon_pipeline
+from backend.schemas.reading_analysis import AnalysisResult, ForecastResult, ReadingInput
+from backend.services.carbon_service import calculate_live_carbon as carbon_pipeline
 from ml.anomaly_detection import detect_anomalies
 
 logger = logging.getLogger(__name__)
 
 ANOMALY_FIELDS = ["anomaly_flag", "anomaly_score", "severity"]
 CARBON_FIELDS = ["CO2", "forecast_CO2", "emission_factor"]
-OUTPUT_COLS = list(AnalysisResult.model_fields)
 
 
 def attach_results(frame: pd.DataFrame, result: pd.DataFrame, fields: list[str]) -> pd.DataFrame:
@@ -35,6 +34,8 @@ def attach_results(frame: pd.DataFrame, result: pd.DataFrame, fields: list[str])
         number = pd.to_numeric(raw, errors="coerce")
         if (raw.notna() & ~np.isfinite(number)).any():
             raise ValueError("Analysis stage returned a nonfinite value")
+        if field in ["prediction", *CARBON_FIELDS] and (number.dropna() < 0).any():
+            raise ValueError("Negative consumption or emissions from analysis stage")
         if field == "anomaly_flag" and not number.dropna().isin([0, 1]).all():
             raise ValueError("Invalid anomaly flag")
         if field == "anomaly_score" and not number.dropna().between(0, 1).all():
@@ -80,10 +81,21 @@ class AnalysisService:
         frame = self._run_stage(frame, lambda data: self.carbon_calculator(data)[0],
                                 CARBON_FIELDS, "Carbon calculation")
         frame["deviation"] = (frame["meter_reading"] - frame["prediction"]).round(4)
-        frame["timestamp"] = frame["timestamp"].map(lambda ts: ts.isoformat().replace("+00:00", "Z"))
-        result = frame.reindex(columns=OUTPUT_COLS).astype(object)
-        records = result.where(result.notna(), None).to_dict(orient="records")
-        return [AnalysisResult.model_validate(record) for record in records]
+        return serialize_results(frame, AnalysisResult)
+
+    def forecast(self, readings: list[ReadingInput]) -> list[ForecastResult]:
+        frame = self.prediction_frame(readings)
+        if frame.empty:
+            return []
+        return serialize_results(frame, ForecastResult)
+
+
+def serialize_results(frame, schema):
+    frame = frame.reindex(columns=list(schema.model_fields)).copy()
+    frame["timestamp"] = frame["timestamp"].map(lambda ts: ts.isoformat().replace("+00:00", "Z"))
+    result = frame.astype(object)
+    records = result.where(result.notna(), None).to_dict(orient="records")
+    return [schema.model_validate(record) for record in records]
 
 
 def predict(frame):

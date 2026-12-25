@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from backend.schemas import ReadingInput
+from backend.schemas.reading_analysis import ReadingInput
 
 READING_KEY = ["timestamp", "building_id", "meter"]
 

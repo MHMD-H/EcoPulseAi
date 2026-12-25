@@ -1039,3 +1039,12 @@ select.multi-select {
     animation-iteration-count: 1 !important;
   }
 }
+
+.ingestion-panel { margin-bottom: 1rem; }
+.ingestion-panel summary { cursor: pointer; font-weight: 600; }
+.ingestion-panel p { font-size: .85rem; margin: .75rem 0; }
+.ingestion-files, .ingestion-actions, .ingestion-mapping { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .75rem; }
+.ingestion-files label, .ingestion-mapping label { font-size: .8rem; display: grid; gap: .35rem; max-width: 100%; }
+.ingestion-files input { max-width: 100%; }
+.ingestion-mapping select { max-width: 100%; }
+#ingestionStatus { white-space: pre-wrap; overflow-wrap: anywhere; }

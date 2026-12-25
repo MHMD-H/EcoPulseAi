@@ -29,3 +29,6 @@ __pycache__/
 !reports/phase2/*.json
 catboost_info/
 .pytest_cache/
+
+# Deployment routing configuration
+!vercel.json

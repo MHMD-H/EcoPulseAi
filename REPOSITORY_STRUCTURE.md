@@ -1,4 +1,78 @@
-# Repository Structure Report — Phase 2
+# Repository Structure Report — Phase 5
+
+| Location | Responsibility |
+|---|---|
+| backend/schemas/reading_analysis.py | Reading input, forecasts, filters and analysis summaries |
+| backend/schemas/customer_ingestion.py | Customer CSV upload, preview and receipt contracts |
+| backend/schemas/repository_contracts.py | Repository creation inputs and import results |
+| backend/routes/analysis_routes.py | Legacy /run and dedicated analytics endpoints |
+| backend/routes/customer_ingestion_routes.py | Customer CSV preview and commit endpoints |
+| backend/services/ingestion_service.py | Alias/column mapping, CSV validation, context joins and transactional customer publication |
+| backend/database/customer_storage.py | Opaque dataset capabilities and local snapshot paths |
+| backend/repositories/historical_repository.py | Select original demo or customer snapshot read-only |
+| ingestion.js | Dashboard upload, preview, mapping and reset |
+| data/customer_databases/ | Ignored local private snapshots |
+| tests/test_ingestion.py | Ingestion, isolation, publication and HTTP tests |
+
+The existing source and trained model files remain unchanged. The dashboard's default is the original data/carbonwise.db. A successful upload selects a separate customer SQLite database only for its session. Vercel packages the demo database and excludes customer snapshots.
+
+## Prior structure (historical)
+
+
+| Location | Responsibility |
+|---|---|
+| backend/repositories/historical_repository.py | Published SQLite snapshot, read-only request dependency |
+| backend/repositories/ | SQLAlchemy reading, building, source, factor and result operations |
+| backend/services/analysis_service.py | ML orchestration, forecast service and identity-safe stage alignment |
+| backend/services/analytics_service.py | Period summaries, counts and coverage |
+| backend/services/carbon_service.py | Carbon calculations and live SQLite emission factor lookup |
+| backend/database/ | SQLAlchemy schema, connection, migrations and offline import/publication |
+| backend/routes.py | Existing HTTP contract and direct historical repository queries |
+
+JSON source files are retained for the offline import and model workflows. The runtime uses SQLite for historical data and emission factors. The deployment bundle includes the prepared database and model artifacts; the offline JSON sample is excluded.
+
+## Phase 4 structure (historical)
+
+
+| Location | Responsibility |
+|---|---|
+| backend/database/models.py | Seven SQLAlchemy domain tables and relational constraints |
+| backend/database/connection.py | SQLite engine, UTC conversion, read-only sessions |
+| backend/database/contracts.py | Typed database inputs and import receipts |
+| backend/database/migrations/ | Alembic schema revision |
+| backend/database/build_demo.py | Transactional import, model verification and snapshot publication |
+| backend/repositories/ | Five focused repository modules |
+| backend/repository.py | FastAPI historical data adapter, SQLite default and explicit JSON option |
+| data/carbonwise.db | Generated historical SQLite snapshot |
+| tests/test_repositories.py | Migration, table, repository, publication and API integration tests |
+| alembic.ini | Migration configuration |
+
+The original data and model files remain unchanged. The generated database contains one active run with 5,455 readings and results. Vercel bundles it for read-only use. Source acquisition, model training and publication remain local operations.
+
+## Phase 3 structure (historical)
+
+
+## Current backend organization
+
+| Location | Responsibility |
+|---|---|
+| backend/main.py | FastAPI application factory, CORS and exception handlers |
+| backend/routes.py | Legacy /run and dedicated analytics endpoints |
+| backend/schemas.py | Pydantic requests, responses and query parameters |
+| backend/adapters.py | Validated readings to DataFrame and canonical identity checks |
+| backend/services.py | Shared analysis facade, injected ML/carbon operations and exact key alignment |
+| backend/repository.py | Read-only JSON repository and source contract |
+| backend/analytics.py | UTC period filtering, availability and per-meter coverage/totals |
+| backend/carbon_engine.py | Existing carbon calculation and optional intensity metrics |
+| backend/request_limits.py | POST body size limit |
+| app.py | Compatibility re-export for uvicorn app:app |
+| api/index.py | Vercel entry point importing the canonical backend |
+| tests/test_backend.py | Backend contract, validation, dependency and integration tests |
+
+The model and data folders from Phase 2 remain in place. The root dashboard files keep the existing /run contract. New analytics routes use the same calculation service and historical source. Persistent storage is a separate phase.
+
+## Phase 2 structure (historical)
+
 
 The following is the current ML structure. The original audit is retained below as a historical snapshot.
 

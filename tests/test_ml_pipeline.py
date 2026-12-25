@@ -177,9 +177,10 @@ def test_deployment_bundle_has_verified_runtime_assets():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf8"))
     include = config["functions"]["api/index.py"]["includeFiles"].strip("{}").split(",")
     for path in ["models/best_model.pkl", "models/selection.json", "models/anomaly_model.pkl",
-                 "models/anomaly_selection.json", "data/samples/sample_real.json"]:
+                 "models/anomaly_selection.json", "data/carbonwise.db"]:
         assert path in include and (ROOT / path).is_file()
     assert not any("legacy" in path for path in include)
+    assert "data/samples/sample_real.json" not in include
     manifest = json.loads((ROOT / "models/anomaly_selection.json").read_text(encoding="utf8"))
     assert manifest["artifact_sha256"] == hashlib.sha256((ROOT / "models/anomaly_model.pkl").read_bytes()).hexdigest()
     assert manifest["features"] == ANOMALY_FEATURES

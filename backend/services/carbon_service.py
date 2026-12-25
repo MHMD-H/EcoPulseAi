@@ -44,12 +44,17 @@ def validate(df: pd.DataFrame):
 # =========================================
 # CO2 CALCULATION
 # =========================================
-def calculate_co2(df: pd.DataFrame):
+def calculate_co2(df: pd.DataFrame, factor_lookup=None):
 
     df = df.copy()
 
     # emission factor per meter
-    df["emission_factor"] = df["meter"].map(EMISSION_FACTORS)
+    if factor_lookup is None:
+        df["emission_factor"] = df["meter"].map(EMISSION_FACTORS)
+    else:
+        df["emission_factor"] = pd.Series(
+            [factor_lookup(row.meter, row.timestamp) for row in df.itertuples()],
+            index=df.index, dtype=float)
 
     df["CO2"] = df["meter_reading"] * df["emission_factor"]
     if "prediction" in df:
@@ -104,13 +109,13 @@ def aggregate_metrics(df: pd.DataFrame):
 # =========================================
 # MAIN PIPELINE
 # =========================================
-def carbon_pipeline(df: pd.DataFrame):
+def carbon_pipeline(df: pd.DataFrame, factor_lookup=None):
 
     # 1. validation
     df = validate(df)
 
     # 2. CO2
-    df = calculate_co2(df)
+    df = calculate_co2(df, factor_lookup)
 
     # 3. intensity
     df = calculate_intensity(df)
@@ -119,3 +124,23 @@ def carbon_pipeline(df: pd.DataFrame):
     co2_building, co2_trend = aggregate_metrics(df)
 
     return df, co2_building, co2_trend
+
+
+def calculate_live_carbon(frame):
+    """Resolve the live carbon policy from the same SQLite source used for publication."""
+    from sqlalchemy.orm import Session
+    from backend.database.connection import create_database_engine, database_path
+    from backend.repositories.emission_factor_repository import EmissionFactorRepository
+
+    engine = create_database_engine(database_path(), read_only=True)
+    try:
+        with Session(engine) as session:
+            factor_at = EmissionFactorRepository(session).snapshot_lookup()
+
+            def lookup(meter, timestamp):
+                factor = factor_at(meter, timestamp)
+                return factor.factor if factor else None
+
+            return carbon_pipeline(frame, factor_lookup=lookup)
+    finally:
+        engine.dispose()

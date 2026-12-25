@@ -76,13 +76,13 @@ def test_duplicate_canonical_utc_identity_and_streamed_request():
 
 
 def test_reordered_carbon_results_keep_meter_identity():
-    from backend.carbon_engine import carbon_pipeline
+    from backend.services.carbon_service import carbon_pipeline
     def reordered(df):
         result, buildings, daily = carbon_pipeline(df)
         return result.iloc[::-1].reset_index(drop=True), buildings, daily
 
     rows = [reading(meter=0, meter_reading=100), reading(meter=1, meter_reading=20)]
-    with patch("backend.services.carbon_pipeline", side_effect=reordered):
+    with patch("backend.services.analysis_service.carbon_pipeline", side_effect=reordered):
         response = client.post("/run", json=rows)
     assert response.status_code == 200
     assert [(r["meter"], r["CO2"]) for r in response.json()] == [(0, 40), (1, 5)]
@@ -91,7 +91,7 @@ def test_reordered_carbon_results_keep_meter_identity():
 def test_stage_output_with_missing_key_is_unavailable_for_entire_stage():
     from ml.predict import predict
     rows = [reading(meter=0), reading(meter=1)]
-    with patch("backend.services.predict", side_effect=lambda df: predict(df).iloc[:1]):
+    with patch("backend.services.analysis_service.predict", side_effect=lambda df: predict(df).iloc[:1]):
         response = client.post("/run", json=rows)
     assert response.status_code == 200
     assert all(r["prediction"] is None for r in response.json())
@@ -106,7 +106,7 @@ def test_untrusted_output_fields_are_ignored():
 
 def test_carbon_totals_do_not_require_intensity_metadata():
     import pandas as pd
-    from backend.carbon_engine import carbon_pipeline
+    from backend.services.carbon_service import carbon_pipeline
     frame = pd.DataFrame([{"timestamp": "2016-01-01", "building_id": "32", "meter": 0,
                            "meter_reading": 100, "prediction": 80}])
     result, buildings, daily = carbon_pipeline(frame)
@@ -115,27 +115,48 @@ def test_carbon_totals_do_not_require_intensity_metadata():
     assert buildings.total_CO2.iloc[0] == daily.daily_CO2.iloc[0] == 40
 
 
-def test_demo_repository_can_be_injected_and_missing_file_is_503(tmp_path):
-    from backend.repository import JsonReadingRepository, get_repository
-    sample = tmp_path / "demo.json"
-    sample.write_text(json.dumps([reading(meter_reading=100)]), encoding="utf8")
-    app.dependency_overrides[get_repository] = lambda: JsonReadingRepository(sample)
+def publish_fixture(path, rows, name, service):
+    import hashlib
+    from sqlalchemy.orm import Session
+    from backend.database.connection import create_database_engine
+    from backend.database.models import Base
+    from backend.database.build_demo import publish_source
+    from backend.repositories.data_source_repository import DataSourceRepository
+    from backend.repositories.reading_repository import ReadingRepository
+    from backend.schemas.reading_analysis import READING_BATCH_ADAPTER
+    engine = create_database_engine(path)
+    Base.metadata.create_all(engine)
     try:
-        result = client.get("/run")
-        assert result.status_code == 200
-        assert len(result.json()) == 1 and result.json()[0]["meter_reading"] == 100
-        sample.unlink()
-        result = client.get("/run")
-        assert result.status_code == 503
-        assert str(tmp_path) not in result.text
+        with Session(engine) as session, session.begin():
+            content = json.dumps(rows).encode()
+            source = DataSourceRepository(session).register_source(name, hashlib.sha256(content).hexdigest())
+            ReadingRepository(session).add_readings(source.id, READING_BATCH_ADAPTER.validate_json(content))
+            publish_source(session, source.id, "a"*64, "b"*64, service)
     finally:
-        app.dependency_overrides.pop(get_repository, None)
+        engine.dispose()
+
+
+def test_demo_database_can_be_selected_and_missing_file_is_503(tmp_path, monkeypatch):
+    from backend.services.analysis_service import AnalysisService
+    from backend.services.carbon_service import carbon_pipeline
+    path = tmp_path / "demo.db"
+    service = AnalysisService(lambda frame: frame.assign(prediction=10),
+        lambda frame: frame.assign(anomaly_flag=0, anomaly_score=.1, severity="Normal"), carbon_pipeline)
+    publish_fixture(path, [reading(meter_reading=100)], "demo.json", service)
+    monkeypatch.setenv("CARBONWISE_DB_PATH", str(path))
+    result = client.get("/run")
+    assert result.status_code == 200
+    assert len(result.json()) == 1 and result.json()[0]["meter_reading"] == 100
+    path.unlink()
+    result = client.get("/run")
+    assert result.status_code == 503
+    assert str(tmp_path) not in result.text
+
 
 @pytest.fixture
-def controlled_backend(tmp_path):
-    from backend.repository import JsonReadingRepository, get_repository
-    from backend.services import AnalysisService, get_analysis_service
-    from backend.carbon_engine import carbon_pipeline
+def controlled_backend(tmp_path, monkeypatch):
+    from backend.services.analysis_service import AnalysisService, get_analysis_service
+    from backend.services.carbon_service import carbon_pipeline
 
     data = [
         reading(building_id="A", timestamp="2016-01-01T23:00:00Z", meter_reading=10),
@@ -144,8 +165,7 @@ def controlled_backend(tmp_path):
         reading(building_id="A", timestamp="2016-01-03T00:00:00Z", meter_reading=999),
         reading(building_id="B", timestamp="2016-01-02T12:00:00Z", meter_reading=99),
     ]
-    sample = tmp_path / "controlled.json"
-    sample.write_text(json.dumps(data), encoding="utf8")
+    sample = tmp_path / "controlled.db"
     calls = {"prediction": 0, "anomaly": 0, "carbon": 0}
 
     def predictor(frame):
@@ -165,12 +185,13 @@ def controlled_backend(tmp_path):
         calls["carbon"] += 1
         return carbon_pipeline(frame)
 
-    app.dependency_overrides[get_repository] = lambda: JsonReadingRepository(sample)
+    publish_fixture(sample, data, "controlled.json", AnalysisService(predictor, anomalies, carbon))
+    calls.update(prediction=0, anomaly=0, carbon=0)
+    monkeypatch.setenv("CARBONWISE_DB_PATH", str(sample))
     app.dependency_overrides[get_analysis_service] = lambda: AnalysisService(predictor, anomalies, carbon)
     try:
         yield calls
     finally:
-        app.dependency_overrides.pop(get_repository, None)
         app.dependency_overrides.pop(get_analysis_service, None)
 
 
@@ -194,6 +215,7 @@ def test_dedicated_routes_apply_filters_after_prediction(controlled_backend):
     assert group["total_CO2"] == 8
     assert group["total_forecast_reading"] == 10
     assert group["anomaly_count"] == 1
+    assert controlled_backend == {"prediction":0,"anomaly":0,"carbon":0}
 
 
 def test_forecast_route_uses_history_without_running_other_stages(controlled_backend):
@@ -211,3 +233,113 @@ def test_invalid_period_and_empty_selection(controlled_backend):
     assert client.get("/api/series", params={"start":"2016-01-03","end":"2016-01-02"}).status_code == 422
     assert client.get("/api/series", params={"building_id":"missing"}).json() == []
     assert client.get("/api/summary", params={"building_id":"missing"}).json()["groups"] == []
+
+def test_summary_separates_meters_and_preserves_unavailable_totals():
+    from backend.services.analytics_service import summarize_results
+    from backend.schemas.reading_analysis import AnalysisResult, ReadingFilter
+    rows = [
+        AnalysisResult(timestamp="2016-01-02T00:00:00Z", building_id="A", meter=0,
+                       prediction=15, forecast_CO2=6),
+        AnalysisResult(timestamp="2016-01-02T00:00:00Z", building_id="A", meter=1,
+                       meter_reading=0, prediction=0, CO2=0, forecast_CO2=0, anomaly_flag=0),
+    ]
+    selection = ReadingFilter(start="2016-01-02", end="2016-01-03")
+    summary = summarize_results(rows, selection, "fixture")
+    missing, zero = summary.groups
+    assert missing.total_actual_reading is None and missing.total_CO2 is None
+    assert missing.anomaly_evaluated_count == 0 and missing.anomaly_count is None
+    assert zero.anomaly_count == 0
+    assert missing.coverage_pct == 0 and missing.total_forecast_reading == 15
+    assert zero.total_actual_reading == zero.total_CO2 == 0
+    assert zero.coverage_pct == pytest.approx(100 / 24)
+    assert missing.meter == 0 and zero.meter == 1
+
+
+def test_invalid_payload_does_not_echo_untrusted_input(caplog):
+    response = client.post("/run", json=[reading(air_temperature="PRIVATE_INPUT_SENTINEL")])
+    assert response.status_code == 422
+    assert "PRIVATE_INPUT_SENTINEL" not in response.text
+    assert "Rejected" in caplog.text and "1" in caplog.text
+    assert "float_parsing" in caplog.text
+
+
+def test_configured_cors_allows_only_exact_origin(monkeypatch):
+    from backend.main import create_app
+    monkeypatch.setenv("CARBONWISE_ALLOWED_ORIGINS", "https://portfolio.example, *")
+    configured = TestClient(create_app())
+    for origin, permitted in [("https://portfolio.example", True),
+                              ("https://portfolio.example.evil", False),
+                              ("http://127.0.0.1:8080", True),
+                              ("http://localhost.evil:8080", False)]:
+        response = configured.options("/run", headers={
+            "Origin": origin, "Access-Control-Request-Method": "POST"
+        })
+        assert (response.headers.get("access-control-allow-origin") == origin) == permitted
+
+
+def test_unexpected_failure_response_is_safe(caplog):
+    from backend.services.analysis_service import get_analysis_service
+    class BrokenService:
+        def analyze(self, data):
+            raise RuntimeError("PRIVATE_INTERNAL_SENTINEL")
+    app.dependency_overrides[get_analysis_service] = lambda: BrokenService()
+    try:
+        response = TestClient(app, raise_server_exceptions=False).post("/run", json=[reading()])
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Analysis failed"}
+        assert "PRIVATE_INTERNAL_SENTINEL" in caplog.text
+    finally:
+        app.dependency_overrides.pop(get_analysis_service, None)
+
+
+def test_vercel_routes_include_new_api_before_static_fallback():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf8"))
+    routes = config["routes"]
+    assert routes[1] == {"src": "/api/(series|anomalies|summary|forecast)", "dest": "/api/index.py"}
+    from api.index import app as vercel_app
+    assert vercel_app is app
+
+def test_negative_stage_value_is_unavailable_not_negative_consumption():
+    def broken_prediction(frame):
+        return frame.assign(prediction=-10)
+    with patch("backend.services.analysis_service.predict", side_effect=broken_prediction):
+        result = client.post("/run", json=[reading(meter_reading=100)])
+    assert result.status_code == 200
+    assert result.json()[0]["prediction"] is None
+    assert result.json()[0]["CO2"] == 40
+
+
+def test_numeric_building_ids_share_one_identity():
+    a = reading(building_id=32)
+    b = reading(building_id=32.0)
+    assert client.post("/run", json=[a,b]).status_code == 422
+
+
+def test_actual_sample_summary_matches_stored_readings():
+    rows = json.loads((ROOT / "data/samples/sample_real.json").read_text(encoding="utf8"))
+    response = client.get("/api/summary")
+    assert response.status_code == 200
+    group = response.json()["groups"][0]
+    assert group["record_count"] == group["observed_count"] == len(rows) == 5455
+    assert group["expected_hours"] == 8784
+    assert group["observed_hours"] == 5455
+    assert group["coverage_pct"] == pytest.approx(100*5455/8784)
+    assert group["total_actual_reading"] == pytest.approx(sum(r["meter_reading"] for r in rows))
+    assert group["total_CO2"] == pytest.approx(group["total_actual_reading"] * .4)
+
+
+def test_startup_does_not_import_forecasting_artifact():
+    import subprocess
+    import sys
+    result = subprocess.run([sys.executable, "-B", "-c",
+                             "import sys; from backend.main import app; assert 'ml.predict' not in sys.modules"],
+                            cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_validation_response_is_bounded(caplog):
+    rows = [reading(meter=-1) for _ in range(30)]
+    response = client.post("/run", json=rows)
+    assert response.status_code == 422 and response.json()["error_count"] == 30
+    assert len(response.json()["detail"]) == 20
+    assert "30 reading(s)" in caplog.text

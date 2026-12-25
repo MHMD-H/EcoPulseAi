@@ -12,40 +12,60 @@ const API_URL = window.CARBONWISE_API_URL || (
 );
 
 // â”€â”€ Build input payload for the API (last 30 days, all buildings, hourly)
-async function fetchDataset() {
-  const response = await fetch(API_URL);
+let datasetToken = null;
+try { datasetToken = window.sessionStorage.getItem('carbonwise.dataset'); } catch (_) {}
 
+function getDatasetToken() { return datasetToken; }
+function setDatasetToken(token) {
+  datasetToken = token;
+  try {
+    if (token) window.sessionStorage.setItem('carbonwise.dataset', token);
+    else window.sessionStorage.removeItem('carbonwise.dataset');
+  } catch (_) {}
+}
+
+async function submitIngestion(operation, upload) {
+  const endpoint = API_URL.replace(/\/run\/?$/, '/api/ingestion/' + operation);
+  const response = await fetch(endpoint, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(upload)
+  });
+  const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(`API error: ${response.status} ${response.statusText}`);
+    const detail = body.detail;
+    throw new Error(typeof detail === 'string' ? detail : detail?.errors?.join(' · ') || 'Upload failed (' + response.status + ')');
   }
+  return body;
+}
 
+async function fetchDataset(token = datasetToken) {
+  const response = await fetch(API_URL, token ? { headers: { 'X-CarbonWise-Dataset': token } } : {});
+  if (!response.ok) throw new Error(`API error: ${response.status} ${response.statusText}`);
   const records = await response.json();
-  // records shape: [{ timestamp, building_id, prediction, anomaly_flag, anomaly_score, CO2, deviation }, ...]
-
-  BUILDINGS.length = 0;
+  const catalog = [];
   records.forEach(r => {
     const id = String(r.building_id);
-    if (!BUILDINGS.some(b => b.id === id)) {
-      BUILDINGS.push({ id, name: "Building " + id, sqft: r.square_feet, type: r.primary_use });
+    if (!catalog.some(b => b.id === id)) {
+      catalog.push({ id, name: "Building " + id, sqft: r.square_feet, type: r.primary_use });
     }
   });
-  return _transformApiResponse(records);
+  return { ..._transformApiResponse(records, Boolean(token), catalog), catalog };
 }
 
 // â”€â”€ Transform flat API records â†’ { buildings, anomalies } (same shape as old buildDataset)
-function _transformApiResponse(records) {
-  const buildings = {};
+function _transformApiResponse(records, customer = false, catalog = BUILDINGS) {
+  const buildings = Object.create(null);
+  let missingActualCount = 0;
   const allAnomalies = [];
 
   // Init buildings
-  BUILDINGS.forEach(b => {
+  catalog.forEach(b => {
     buildings[b.id] = { meta: b, series: [] };
   });
 
   records.forEach(r => {
 
     // âœ… Fix building_id mapping
-    const bid = BUILDINGS.find(
+    const bid = catalog.find(
       b => String(b.id) === String(r.building_id)
     )?.id || String(r.building_id);
 
@@ -62,6 +82,11 @@ function _transformApiResponse(records) {
     //        because actual = predicted + null = NaN â†’ both lines disappeared
     // BUG 2: anomaly_score was double-scaled (Ã—100 here + Ã—100 in app.py) â†’ 8500
     //        fix: app.py already returns 0-100, just clamp it here
+    // Missing customer actuals are excluded from observed charts, never counted as zero.
+    if (customer && r.meter_reading == null) {
+      missingActualCount++;
+      return;
+    }
     // Preserve measured zero and reject unavailable analysis.
     if (["meter_reading", "prediction", "CO2", "anomaly_flag", "anomaly_score"].some(
       field => r[field] == null || !Number.isFinite(Number(r[field]))
@@ -102,6 +127,7 @@ function _transformApiResponse(records) {
 
   return {
     buildings,
+    missingActualCount,
     anomalies: allAnomalies.sort((a, b) => b.anomaly_score - a.anomaly_score),
   };
 }
@@ -333,6 +359,9 @@ window.ESGData = {
   // REMOVED: buildDataset  (used Math.random, seeded generators)
   // ADDED:   fetchDataset  (async, real API)
   fetchDataset,
+  getDatasetToken,
+  setDatasetToken,
+  submitIngestion,
   computeKPIs,
   computeBuildingStats,
   aggregateDaily,

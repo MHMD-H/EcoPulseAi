@@ -34,3 +34,16 @@ The user authorized moving existing ML files into folders, necessary related imp
 ## Phase 3 — Backend Refactoring
 
 The user authorized reorganizing the existing backend into folders and extracting its existing logic into focused modules, adding typed API endpoints from the technical review and tests. These permissions supersede the Phase 1-specific fixed layout restrictions for BE-01 through BE-06 only. Keep one analysis implementation and reuse the existing ML and carbon calculations. Preserve GET/POST /run, the root app entrypoint and dashboard behavior. Use a read-only historical JSON repository and dependency injection; leave persistent storage and AI assistant work to their future phases. Do not change models, training, data files, frontend design or unrelated configuration. Add behavior tests at public service and HTTP seams; update task.md after verifying each task.
+
+
+## Phase 4 — SQLite & SQLAlchemy Integration
+
+The approved design authorizes database schema/migration files, the five repository modules, local import/publication commands, a generated database and tests. The Phase 1 layout restrictions do not prevent these scoped additions. Use the current reading schema, existing analysis and carbon logic, dependency injection and explicit transactions. Preserve historical source data, trained model binaries, frontend and HTTP contracts. Keep deployed SQLite read-only, avoid public write endpoints and separate source revisions using source identity. Reject conflicting or incomplete data before publication. Test tables, repository operations, import/publish, HTTP and browser paths; update task.md with evidence.
+
+## Phase 4 follow-up — SQLite-only organization
+
+The user authorized moving the historical repository into repositories/, moving the three services into services/, removing the JSON runtime adapter and the old root modules, and updating their callers, tests and documentation. The original JSON file remains an offline import source. Keep HTTP contracts and the existing published DB/models intact. Verify all routes against SQLite, including missing database errors, and log test outcomes in task.md.
+
+## Phase 5 — Data Ingestion & Customer Data Processing
+
+The user authorized customer CSV ingestion, isolated local SQLite snapshots, typed API routes, minimal upload and reset controls, and tests. Reuse the existing trained models, feature pipeline, repositories and publication service. Keep the original demo as anonymous default and never overwrite it or expose another customer's dataset by a guessed ID. Validate rather than silently fabricate measurements, preserve zero and missingness, keep API errors safe and avoid unrelated UI changes. Only publish a complete snapshot after transaction success. Keep old source files/model artifacts intact. Test each operation, regressions and browser behavior and update task.md.

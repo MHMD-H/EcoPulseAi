@@ -9,7 +9,7 @@
     BUILDINGS,
     // REMOVED: buildDataset
     // ADDED:   fetchDataset
-    fetchDataset,
+    fetchDataset, getDatasetToken, setDatasetToken,
     computeKPIs, computeBuildingStats,
     aggregateDaily, hourlyHeatmap, peakHours, filteredAnomalies,
     generateRecommendations, generateInsight, computeTrend,
@@ -60,7 +60,9 @@
   function hideLoading() {
     const btn = document.getElementById('refreshBtn');
     if (btn) { btn.disabled = false; btn.textContent = 'Refresh'; }
-    setText('dashboardStatus', 'Historical demo · sample_real.json (UTC) · CO₂ uses illustrative kg/kWh factors');
+    const source = getDatasetToken() ? 'Customer upload' : 'Historical demo · sample_real.json';
+    const missing = DS?.missingActualCount ? ' · ' + DS.missingActualCount + ' missing actuals omitted from charts' : '';
+    setText('dashboardStatus', source + ' (UTC) · CO₂ uses illustrative kg/kWh factors' + missing);
   }
 
   function showError(err) {
@@ -84,20 +86,14 @@
   // ─────────────────────────────────────────────────────────
   // REMOVED: function init() { DS = buildDataset(); setupControls(); render(); }
   // ADDED:   async init that awaits fetchDataset()
-  async function init() {
-    setupControls();
-    showLoading('Connecting to AI backend...');
-
-    try {
-      const seq = ++requestSeq;
-      const nextDS = await fetchDataset();
-      if (seq !== requestSeq) return;
+  function applyDataset(nextDS) {
       DS = nextDS;
+      BUILDINGS.splice(0, BUILDINGS.length, ...nextDS.catalog);
       const dates = Object.values(DS.buildings).flatMap(b => b.series.map(p => p.ts.slice(0, 10))).sort();
       const last = dates[dates.length - 1];
       const first = new Date(last);
       first.setUTCDate(first.getUTCDate() - 29);
-      document.getElementById('dateFrom').value = first.toISOString().slice(0, 10);
+      document.getElementById('dateFrom').value = [first.toISOString().slice(0, 10), dates[0]].sort().pop();
       document.getElementById('dateTo').value = last;
       for (const id of ['dateFrom', 'dateTo']) {
         document.getElementById(id).min = dates[0];
@@ -113,7 +109,29 @@
       document.getElementById('compareA').value = state.compareA;
       document.getElementById('compareB').value = state.compareB;
       document.querySelector('[data-mode="comparison"]').disabled = BUILDINGS.length < 2;
+      if (state.mode === 'comparison' && BUILDINGS.length < 2) document.querySelector('[data-mode="overview"]').click();
       updateDateRange('dateTo');
+  }
+
+  async function switchDataset(token) {
+    const seq = ++requestSeq;
+    const nextDS = await fetchDataset(token);
+    if (seq !== requestSeq) throw new Error('Dataset request was superseded');
+    setDatasetToken(token);
+    applyDataset(nextDS);
+    hideLoading();
+  }
+
+  async function init() {
+    setupControls();
+    window.CustomerIngestion?.setup(switchDataset);
+    showLoading('Connecting to AI backend...');
+
+    try {
+      const seq = ++requestSeq;
+      const nextDS = await fetchDataset();
+      if (seq !== requestSeq) return;
+      applyDataset(nextDS);
       hideLoading();
       showToast('Data loaded from backend');
     } catch (err) {
@@ -238,6 +256,7 @@
           const nextDS = await fetchDataset();
           if (seq !== requestSeq) return;
           DS = nextDS;
+          BUILDINGS.splice(0, BUILDINGS.length, ...nextDS.catalog);
           hideLoading();
           render();
           showToast('Dashboard refreshed');
@@ -355,6 +374,12 @@
         : (isEff ? '⚠ Needs Work' : '⚠ Review');
       badge.className = `kpi-trend ${isGood ? 'good' : 'bad'}`;
     }
+  }
+
+  function escapeText(value) {
+    const element = document.createElement('span');
+    element.textContent = String(value);
+    return element.innerHTML;
   }
 
   function fmtNum(n) {
@@ -611,7 +636,7 @@
     const effColor = bs.effScore >= 70 ? PALETTE.green : bs.effScore >= 45 ? PALETTE.yellow : PALETTE.red;
     showDetailPanel(`
       <h3>${bs.name || buildingId}</h3>
-      <p style="color:var(--text-muted);font-size:0.72rem;margin-bottom:14px">${meta.type || ''} / ${(meta.sqft||0).toLocaleString()} sqft / ${meta.occupancy||0} occupants</p>
+      <p style="color:var(--text-muted);font-size:0.72rem;margin-bottom:14px">${escapeText(meta.type || '')} / ${(meta.sqft||0).toLocaleString()} sqft / ${meta.occupancy||0} occupants</p>
       <div class="drill-grid">
         <div class="drill-stat"><div class="drill-label">Total Energy</div><div class="drill-val" style="color:var(--teal)">${fmtNum(bs.kwh||0)} kWh</div></div>
         <div class="drill-stat"><div class="drill-label">Total CO2</div><div class="drill-val" style="color:var(--orange)">${fmtNum(bs.co2||0)} kg</div></div>

@@ -3,7 +3,7 @@ import logging
 
 from starlette.responses import JSONResponse
 
-from backend.schemas import MAX_REQUEST_BYTES
+from backend.schemas.reading_analysis import MAX_REQUEST_BYTES
 
 logger = logging.getLogger(__name__)
 

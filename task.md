@@ -31,7 +31,7 @@ rows['meter']=[0,1];rows['meter_reading']=[10.,20.]
 r=TestClient(app.app).post('/run',json=rows.to_dict('records'))
 assert r.status_code==200 and len(r.json())==2, r.text[:300]
 assert {x['meter']:x['meter_reading'] for x in r.json()}=={0:10,1:20}
-with patch('backend.services.predict',side_effect=lambda d: __import__('ml.predict', fromlist=['predict']).predict(d).iloc[::-1]),patch('backend.services.detect_anomalies',side_effect=lambda d: __import__('ml.anomaly_detection', fromlist=['detect_anomalies']).detect_anomalies(d).iloc[::-1]):
+with patch('backend.services.analysis_service.predict',side_effect=lambda d: __import__('ml.predict', fromlist=['predict']).predict(d).iloc[::-1]),patch('backend.services.analysis_service.detect_anomalies',side_effect=lambda d: __import__('ml.anomaly_detection', fromlist=['detect_anomalies']).detect_anomalies(d).iloc[::-1]):
  r=TestClient(app.app).post('/run',json=rows.to_dict('records'))
  assert {x['meter']:x['meter_reading'] for x in r.json()}=={0:10,1:20}
 assert TestClient(app.app).post('/run',json=[rows.iloc[0].to_dict()]*2).status_code==422
@@ -140,7 +140,7 @@ row['meter_reading']=0
 assert client.post('/run',json=[row]).json()[0]['meter_reading']==0
 assert client.post('/run',json=[dict(row,timestamp='bad')]).status_code==422
 for service,field in [('predict','prediction'),('detect_anomalies','anomaly_flag'),('carbon_pipeline','CO2')]:
- with patch('backend.services.'+service,side_effect=RuntimeError('failure')):
+ with patch('backend.services.analysis_service.'+service,side_effect=RuntimeError('failure')):
   r=client.post('/run',json=[row])
   assert r.status_code==200 and r.json()[0][field] is None,(service,r.text)
 r=client.post('/run',json=[{k:v for k,v in row.items() if k!='meter_reading'}])
@@ -175,7 +175,7 @@ print('P0-06 PASS')
 
 ### P0-07 — Use one emissions calculation
 
-- [x] Make [carbon_engine.py](backend/carbon_engine.py) authoritative. Remove conflicting fallback calculations in [app.py](app.py) and [data.js](data.js). Identify units and factor source or mark the factor as a demo assumption. Keep actual and forecast emissions separate.
+- [x] Make [carbon_service.py](backend/services/carbon_service.py) authoritative. Remove conflicting fallback calculations in [app.py](app.py) and [data.js](data.js). Identify units and factor source or mark the factor as a demo assumption. Keep actual and forecast emissions separate.
 - [x] With a test factor of 0.4 kg CO₂/kWh, verify 100 kWh gives 40 kg CO₂ and zero gives zero. Test unknown meters, absent factors and calculation failure. Verify the browser displays the API result unchanged.
 
 **Verification** — carbon_engine.py, app.py, data.js, app.js. Red: unknown meter used default factor. Green: actual and forecast emissions match known factors; unknown meter null. Browser zero and emissions unchanged checks passed.
@@ -183,7 +183,7 @@ print('P0-06 PASS')
 ```powershell
 @'
 import pandas as pd
-from backend.carbon_engine import calculate_co2
+from backend.services.carbon_service import calculate_co2
 d=pd.DataFrame({'meter':[0,0,99],'meter_reading':[100.,0.,50.],'prediction':[80.,10.,30.]})
 r=calculate_co2(d)
 assert r.CO2.iloc[:2].tolist()==[40,0]
@@ -489,9 +489,9 @@ Scope: the backend concerns and patterns in sections 3–5 of the technical revi
 - [x] BE-01 — Add Pydantic schemas and the request adapter. Validate canonical reading identity and UTC timestamp, finite nonnegative meter readings, metadata types and ranges. Accept an omitted actual reading, preserve real zero and legacy numeric IDs. Enforce 10,000 rows and 8 MiB per POST request; reject duplicate keys and invalid requests with safe 422/413 responses.
 - [x] BE-02 — Extract the existing analysis orchestration into a Service Layer / Facade with injected prediction, anomaly and carbon functions. Use one identity-safe alignment method for all stages. Preserve order, cardinality, nulls, signed deviations, actual and forecast emissions. Isolate stage failures and log them without exposing internal exception text.
 - [x] BE-03 — Extract the historical JSON repository and use a dependency-injected router. Organize the existing carbon engine and backend files under backend/. Keep GET and POST /run as compatibility routes and retain app:app and the Vercel entry point. Test substituted repositories and unavailable data.
-- [ ] BE-04 — Expose typed /api/series, /api/anomalies, /api/summary and /api/forecast endpoints using the same analysis services. Apply building/meter and half-open UTC date filters after computation to retain forecast history. Summary groups by building and meter, records availability and hourly coverage, preserves unavailable totals, uses the existing emissions values.
-- [ ] BE-05 — Configure CORS for loopback development and explicitly configured origins only. Add safe validation, repository and unexpected failure responses with useful server-side logging. Update Vercel routing and check deployment asset inclusion. Keep the current data/model artifacts and UI behavior.
-- [ ] BE-06 — Run backend regression tests, existing ML and Phase 1 checks, browser compatibility and final structure review. Update README and structure report. Record exact test commands and outcomes for each task.
+- [x] BE-04 — Expose typed /api/series, /api/anomalies, /api/summary and /api/forecast endpoints using the same analysis services. Apply building/meter and half-open UTC date filters after computation to retain forecast history. Summary groups by building and meter, records availability and hourly coverage, preserves unavailable totals, uses the existing emissions values.
+- [x] BE-05 — Configure CORS for loopback development and explicitly configured origins only. Add safe validation, repository and unexpected failure responses with useful server-side logging. Update Vercel routing and check deployment asset inclusion. Keep the current data/model artifacts and UI behavior.
+- [x] BE-06 — Run backend regression tests, existing ML and Phase 1 checks, browser compatibility and final structure review. Update README and structure report. Record exact test commands and outcomes for each task.
 
 ### BE-01 verification
 Red: five invalid metadata inputs returned 200 instead of 422 and the OpenAPI request had no maxItems or typed response. Green: python -B -m pytest -q -p no:cacheprovider tests/test_backend.py -k "not cors" — 8 passed (validation, typed OpenAPI, row/body limits, zero and prediction-only input). Added backend/schemas.py, adapters.py and request_limits.py, then integrated the existing /run route. CORS is tracked under BE-05.
@@ -501,3 +501,295 @@ Red: reordered carbon results were attached to the wrong meters (5 and 40 kg ins
 
 ### BE-03 verification
 Red: carbon totals incorrectly required square-foot/occupancy metadata; repository injection was absent. Green: python -B -m pytest -q -p no:cacheprovider tests/test_backend.py -k "not cors" — 14 passed. Carbon now computes totals independently of intensity metadata and leaves undefined intensities null. Moved carbon_engine.py under backend/, created backend/repository.py, routes.py and main.py, kept root app:app compatibility and updated api/index.py. Injected temporary JSON served one validated reading; missing file returned safe 503. Stage-level lazy forecast import prevents missing artifacts from breaking application startup.
+
+### BE-04 verification
+Red: the proposed analytics routes returned 404. Green: python -B -m pytest -q -p no:cacheprovider tests/test_backend.py -k "not cors" — 17 passed. Controlled repository and injected predictor verified half-open date filters, pre-filter history, anomaly subset, exact energy/CO2 totals, 2 observed of 24 hourly slots, empty periods, invalid periods and forecast-only execution. Added backend/analytics.py; extended schemas, router and analysis service. Repository implements a small read-only protocol for Phase 4.
+
+### BE-05 verification
+Red: wildcard CORS allowed foreign origins, default 422 included raw input, the app factory and API deployment routes were absent. Green: python -B -m pytest -q -p no:cacheprovider tests/test_backend.py — 23 passed. Exact configured origins and loopback development are allowed; unconfigured external origins and lookalikes are denied. Validation responses cap details and omit raw input; logs report validation reasons and rejected row counts. Unexpected exceptions return generic 500 and missing demo data returns 503. Vercel routes now map the four API endpoints and OpenAPI/docs to api/index.py before static fallback.
+
+
+### BE-06 verification — complete
+
+- Refinement regressions: a negative stage prediction and equivalent numeric building IDs initially failed their new cases. The service now rejects negative consumption/emissions as unavailable and the adapter canonicalizes integral numeric IDs before duplicate checking. A summary with no evaluated anomaly flags initially returned a misleading count of zero; it now returns null, while an evaluated normal row retains zero.
+- `python -B -m pytest -q -p no:cacheprovider tests/test_backend.py tests/test_ml_pipeline.py` — **42 passed** (28 backend and 14 ML tests). Includes true historical summary coverage (5,455 of 8,784 hourly slots), API request/response schemas, startup without eager forecast-artifact import, injected source/service, malformed stage outputs, exact UTC filters, CORS, request limits and safe errors.
+- Executed all ten non-browser Phase 1 Python/Node regression blocks from this file using the updated module paths. P0-01 through P0-09 and additional acceptance checks: PASS.
+- Executed both existing headless Edge Playwright scripts: Browser PASS and Browser edge-case PASS. A third browser test used actual temporary local FastAPI and HTTP frontend servers on different loopback ports. It verified the historical dashboard, real CORS-enabled /api/summary and /api/series requests, the day-filter KPI and deterministic reload. All browser tests passed; external CDN access was blocked to exercise the existing chart fallback. Temporary servers were shut down.
+- Parsed all backend Python files, checked the tracked diff for whitespace and verified both Phase 2 artifact SHA-256 hashes. Model files, training, historical source data and dashboard code were preserved.
+- Local FastAPI 0.136.1 / Pydantic 2.13.3 were used for these tests. The existing runtime dependency pins and lock remain unchanged. Vercel routing and required artifact paths were checked, but no hosted deployment or separate pinned-environment Vercel build was performed.
+
+#### Real loopback Playwright command
+
+```powershell
+@'
+import socket
+import threading
+import time
+from pathlib import Path
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from functools import partial
+
+import uvicorn
+from playwright.sync_api import sync_playwright
+from backend.main import app
+
+root = Path.cwd()
+api_socket = socket.socket()
+api_socket.bind(("127.0.0.1", 0))
+api_socket.listen(128)
+api_port = api_socket.getsockname()[1]
+server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=api_port, log_level="warning", lifespan="off"))
+api_thread = threading.Thread(target=server.run, kwargs={"sockets": [api_socket]}, daemon=True)
+front = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
+front_thread = threading.Thread(target=front.serve_forever, daemon=True)
+api_thread.start()
+front_thread.start()
+try:
+    deadline = time.monotonic() + 30
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(.1)
+    assert server.started
+    api = f"http://127.0.0.1:{api_port}"
+    frontend = f"http://127.0.0.1:{front.server_port}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="msedge", headless=True)
+        page = browser.new_page()
+        page.add_init_script(f"window.CARBONWISE_API_URL = '{api}/run'")
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(frontend)
+        page.wait_for_load_state("networkidle")
+        page.get_by_text("Historical demo", exact=False).wait_for()
+        assert page.locator("#buildingFilter option").all_text_contents() == ["Building 32"]
+        initial = page.locator("#kpiEnergy .kpi-value").inner_text()
+        assert initial not in ["...", "Unavailable"]
+        summary = page.evaluate("(url) => fetch(url).then(r => { if (!r.ok) throw Error(r.status); return r.json() })", api + "/api/summary")
+        assert summary["groups"][0]["expected_hours"] == 8784
+        assert summary["groups"][0]["observed_count"] == 5455
+        rows = page.evaluate("(url) => fetch(url).then(r => { if (!r.ok) throw Error(r.status); return r.json() })", api + "/api/series?building_id=32&start=2016-01-01&end=2016-01-02")
+        assert rows and all(row["timestamp"].startswith("2016-01-01") for row in rows)
+        page.locator("#dateFrom").fill("2016-01-01")
+        page.locator("#dateTo").fill("2016-01-01")
+        page.locator("#dateTo").dispatch_event("change")
+        total = sum(row["meter_reading"] for row in rows)
+        expected = page.evaluate("(n)=>n>=1000?(n/1000).toFixed(1)+'K':n.toLocaleString()", total)
+        assert page.locator("#kpiEnergy .kpi-value").inner_text() == expected
+        page.reload()
+        page.wait_for_load_state("networkidle")
+        page.get_by_text("Historical demo", exact=False).wait_for()
+        assert page.locator("#kpiEnergy .kpi-value").inner_text() == initial
+        browser.close()
+    print("Live loopback browser, real API and CORS PASS")
+finally:
+    front.shutdown()
+    front.server_close()
+    server.should_exit = True
+    api_thread.join(timeout=10)
+'@ | python -B -
+```
+
+**Phase 3 status: Complete. All six tasks verified.** The current backend is ready for the next storage integration phase via the repository interface.
+
+
+# Phase 4 — SQLite & SQLAlchemy Integration
+
+Approved seven-table MVP: buildings, meters, data_sources, readings, emission_factors, analysis_runs and analysis_results. Source-scoped readings have unique (source, meter, UTC timestamp) identity. One active completed historical run is published globally for the dashboard. POST analysis and forecasts remain ephemeral. Use normalized UTC timestamps in SQLite, explicit repository interfaces, atomic file import, immutable published results and the existing ML/carbon service. Generated SQLite is packaged read-only on Vercel.
+
+## Installed skills
+
+- `tdd` — schema constraints and public repository/operation regression tests.
+- `fastapi` — repository injection, unchanged response contracts and safe errors.
+- `webapp-testing` — verify the historical dashboard against the SQLite-backed API.
+
+## Tasks
+
+- [x] DB-01 — Define seven SQLAlchemy 2.x ORM tables, database connection/session lifecycle, foreign keys, unique/index/check constraints and Alembic migration; test every table and migration.
+- [x] DB-02 — Implement Building, Reading, DataSource and EmissionFactor repositories with typed validated inputs/outputs, UTC filtering, idempotent source registration and transactional import; test every operation and constraint.
+- [x] DB-03 — Implement AnalysisRepository and publish workflow (run creation, results, status and activation), reuse the current analysis pipeline and database factor versions. Reject incomplete/mixed-source results; test publication, failure and reactivation.
+- [x] DB-04 — Integrate SQLite read-only historical repository into FastAPI, keep JSON adapter for explicit fallback/testing and all existing GET/POST contracts, use stored results for filters/summary. Test API output, errors and no request-side writes.
+- [x] DB-05 — Build the actual local database from the 5,455-row sample, compare stored results with existing calculations, verify source/coverage/zero values and idempotence. Include the DB in deployment packaging, preserve source files and model artifacts.
+- [x] DB-06 — Run repository, backend, ML, Phase 1 and browser regression checks, record actual commands/outcomes, update documentation and review changes.
+
+### DB-01 verification
+Red: missing database package. Green: schema inspection found exactly seven domain tables and foreign keys enabled. Alembic generated revision 26925c5457d2 and upgraded data/carbonwise.db; all seven tables and migration revision confirmed.
+
+### DB-02 verification
+Red: missing repository interfaces. Green: repository tests passed for building creation/get/list, meter uniqueness, source deduplication, reading import/idempotence/history/count/get, UTC boundaries, factor lookup and overlap rejection. SQLAlchemy 2.0.49 and Alembic 1.18.4 pinned; uv lock succeeded.
+
+### DB-03 verification
+Red: no publication repository. Green: staging, save/complete/activate/fail, filter, anomaly retrieval, incomplete-run rejection, immutable results and prior snapshot preservation verified (5 current repository tests passed). Offline build reuses model and carbon calculations with effective stored factors.
+
+### DB-05 verification
+python -B -m backend.database.build_demo — 5,455 inserted, active run 1; repeat — 0 inserted, 5,455 unchanged, same active run. python -B -m alembic check — no new upgrade operations. SQLite integrity_check ok, foreign_key_check empty. Table counts: buildings 1, meters 1, data_sources 1, readings 5,455, emission_factors 4, analysis_runs 1, analysis_results 5,455. Database size 1,585,152 bytes. Observed total 1,777,556.93; illustrative CO2 total 711,022.772. Source and artifact hashes matched; SQLite results matched JSON replay, including zero and hourly coverage.
+
+### DB-04 verification
+Red: GET /run invoked inference even when a published database existed. Green: patched predictor/anomaly failures no longer affect GET; stored results and SQL UTC filters serve 5,455 rows. Explicit JSON replay matches stored results. Missing database returns 503 without creating a file. Read-only test first exposed URI escaping for Windows paths containing #; Path.as_uri fixed it and actual write attempts are rejected. POST now resolves effective DB factors through the same carbon calculation; red fixture returned 40 for a stored .7 factor, green returned 70 for 100 kWh. POST /run and /api/forecast leave DB bytes unchanged.
+
+
+### DB-06 verification — complete
+
+- `python -B -m pytest -q -p no:cacheprovider tests/test_repositories.py tests/test_backend.py tests/test_ml_pipeline.py` — **63 passed** (21 database/repository, 28 backend, 14 ML).
+- Tested all seven table constraints, migration upgrade/downgrade/upgrade, each repository operation, atomic import rollback, mixed-source result rejection, failed publication preserving the prior active run, reactivation, unchanged repeat publication, source immutability, read-only URI, custom factor policy, GET without inference and POST without persistence.
+- All ten Phase 1 Python/Node regression blocks passed after the final factor-policy change. All three headless Edge browser scripts passed, including the Phase 3 real-loopback frontend/API CORS test against the SQLite-backed source.
+- `python -B -m alembic check` — no new upgrade operations. `PRAGMA integrity_check` returned ok; foreign-key check returned no violations. Parsed all database/repository Python files and reviewed the tracked diff. uv.lock refreshed successfully.
+- README and REPOSITORY_STRUCTURE.md document setup, migration, publication, data location, explicit JSON adapter and repository boundaries. vercel.json includes data/carbonwise.db and is excluded from the broad JSON ignore rule. Database remains a generated local artifact, so an authorized data/model preparation step is needed before any Git-based deployment.
+- Original sample and model artifacts were preserved; source SHA-256 and both model hashes were checked. The deployed Vercel build was not run in this phase; functional and packaging-path checks were local.
+
+**Phase 4 status: Complete. All six tasks verified.**
+
+
+## Phase 4 follow-up — SQLite-only backend organization
+
+- [x] Simplify the historical repository to SQLite only, remove the root repository.py and route GET requests directly to published results.
+- [x] Move existing analysis, analytics and carbon services into backend/services/ and remove the runtime JSON/carbon fallback. Preserve offline import and shared calculation logic.
+- [x] Migrate tests to isolated SQLite snapshots, verify the existing API and database artifacts, rerun all regressions and update documentation.
+Skills: tdd, fastapi, webapp-testing.
+
+### Follow-up verification
+Red: with missing SQLite and the old JSON mode setting, GET /run returned 200 from JSON. Green: returns 503 without creating the missing DB (1 focused test passed). Moved the original modules to the agreed folders. Historical GET routes use SQL-backed result/anomaly queries directly; only POST calls the analysis service. SQLite is the only runtime factor source. Offline JSON import remains supported and the source is excluded from the deployment bundle.
+
+Final regression: python -B -m pytest -q -p no:cacheprovider tests/test_backend.py tests/test_repositories.py tests/test_ml_pipeline.py — 64 passed. All ten Phase 1 non-browser regression blocks passed using relocated imports. All three existing Playwright Edge scenarios passed, including real loopback Frontend/FastAPI CORS with SQLite. Old root modules are absent; AST parsing, git diff whitespace check, SQLite integrity and original sample SHA verified. The existing database still contains 5,455 results. No deployment was performed.
+
+**Phase 4 organizational follow-up: Complete (3/3).**
+
+
+# Phase 5 — Data Ingestion & Customer Data Processing
+
+MVP: the existing historical demo remains the default. Customer CSV uploads become a separate immutable SQLite snapshot using the trained prediction/anomaly artifacts. The browser holds an opaque dataset capability for its own snapshot; other browsers and anonymous GETs continue to see the original demo. No retraining. Local customer storage is required; Vercel's read-only demo remains available and customer upload returns an explicit unavailable response when durable local disk cannot be provided.
+
+## Installed skills
+
+- tdd — ingestion, mapping, transaction and isolation regression tests.
+- fastapi — typed submission/preview endpoints, safe responses, dependency and CORS integration.
+- webapp-testing — upload, validation, dashboard switching, reset and default regressions.
+
+## Operation contracts
+
+| Operation | Input | Output |
+|---|---|---|
+| Parse and map | Readings CSV text, optional buildings/weather CSV text, source-header to target-field mapping by file | Canonical rows and resolved/ignored columns |
+| Validate / prepare | Canonical rows; building metadata and weather context | ReadingInput rows; missing/invalid columns, row issues, warnings, UTC range, counts |
+| POST /api/ingestion/preview | CSV upload payload, aliases or explicit mapping | Preview (valid, count, buildings/meters, period, mappings, missing fields, errors, warnings); no writes |
+| POST /api/ingestion/commit | Same payload, revalidated | Dataset token, source, records/buildings/meters, published run ID and warnings; 422 on invalid input, 503 on processing/storage failure; no partial publication |
+| Build customer snapshot | Validated rows, verified model hashes, existing service and factor policy | Source/readings and completed analysis in isolated SQLite; atomic publish |
+| Historical GET routes | Existing filters plus optional X-CarbonWise-Dataset header | Existing result/summary contract for selected snapshot, otherwise demo |
+| Dashboard upload / reset | CSV files, mapping confirmation and session token | Selected source/status, rebuilt filters and charts; reset removes token and reloads demo |
+
+Required fields: building_id, meter (0–3 or known type alias), timestamp (ISO UTC or offset), meter_reading column; primary_use, square_feet, building_age supplied inline or building metadata CSV. Missing observed values are null, not zero. Weather and occupancy are optional; missing numeric context uses the already fitted model imputers and explicit warnings/flags. Customer input is bounded by 50,000 rows and the existing 8 MiB HTTP limit; no full-corpus retraining or incremental reconciliation in this phase.
+
+## Tasks
+
+- [x] ING-01 — Define typed upload/preview/receipt contracts, parse CSV with aliases and explicit mappings, validate metadata/joins/numbers/timestamps/duplicates; preserve zero and missing, generate flags, report actionable errors without writes.
+- [x] ING-02 — Implement isolated customer SQLite snapshots, transactional ingestion and publication using the shared pretrained service, checksums and existing repo constraints. Preserve demo, prior snapshot and no partial database on failure.
+- [x] ING-03 — Wire preview/commit and dataset selection into FastAPI; safe opaque tokens, CORS, existing GET/POST contracts and explicit unsupported hosted upload handling.
+- [x] ING-04 — Add minimal dashboard import/preview/manual mappings/reset UI, default demo and session-local selection; refresh building/date filters and source, protect rendering of uploaded text.
+- [x] ING-05 — Integration tests, all prior regression suites and real browser scenario, documents and task verification.
+
+### ING-01 verification
+Red: /api/ingestion/preview was absent (404). Green: alias mapping and preview without writes passed; typed normalized readings, optional building/weather joins, explicit field mapping, UTC/meter/identity validation and missing-context warnings implemented.
+
+
+### ING-02 verification
+
+Pretrained publication uses the existing SQLAlchemy repositories and publish_source orchestration, with the verified forecast/anomaly artifact hashes. Each successful import produces an isolated SQLite snapshot and a random 128-bit capability. Model outage tests proved that incomplete staging files are removed and the previous demo remains unchanged. A Windows path-length failure was reproduced in the temporary-db integration test and resolved using compact opaque tokens and staging filenames.
+
+### ING-03 verification
+
+Preview and commit accept typed JSON containing CSV text; no extra upload dependency. Invalid commits return 422 without creating a customer directory. Successful commits return the dataset token, counts, run ID and warnings. The X-CarbonWise-Dataset header selects only its matching read-only SQLite snapshot; an absent token uses the demo, and invalid tokens cannot traverse paths or select other data. The original database SHA was unchanged across two customer uploads. CORS permits the dataset header. A hosted Vercel commit returns 503 because local persistent writable storage is required; customer databases are excluded from the deployment bundle.
+
+### ING-04 verification
+
+Added the import/preview/mapping panel, explicit Import and analyze action and Use demo data reset. A successful upload updates building/date controls and source status, and sessionStorage retains the selected capability across reloads. New browser sessions default to the demo. Failed imports retain the previous selection. Null actual readings remain in SQLite/API and are omitted from observed charts with a visible count. Imported building identities are constrained to safe identifiers, mapping labels use textContent and displayed primary-use text is escaped.
+
+### ING-05 verification — complete
+
+- `python -B -m pytest -q -p no:cacheprovider tests/test_ingestion.py tests/test_backend.py tests/test_repositories.py tests/test_ml_pipeline.py` — **78 passed**, including 14 ingestion cases.
+- All ten previous Phase 1 non-browser regression blocks passed. All three earlier Edge browser scenarios passed. New live loopback Playwright scenario passed for manual mapping, pretrained publication, null-preserving display, reload persistence, separate browser isolation and reset to the historical demo. Browser used isolated temporary storage and shut down temporary servers.
+- JavaScript syntax checks for data.js, app.js and ingestion.js; Python AST and SQLite integrity checks; no model retraining or changes to the original source/demo database. Deployment routing/exclusion updated, but no Vercel deployment performed.
+- MVP accepts at most 50,000 CSV rows per file and existing 8 MiB request limit. Customer data is an immutable snapshot, not an incremental stream. Weather/occupancy can be missing and are handled by the already fitted preprocessing with warnings. No customer accuracy claim is made. Session capability is local-demo isolation, not a full account/tenant authorization system. Hosted writable persistent storage/account management remains future work.
+
+#### Real upload and dashboard Playwright command
+
+```powershell
+@'
+import socket, threading, time, os, tempfile
+from pathlib import Path
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from functools import partial
+import uvicorn
+from playwright.sync_api import sync_playwright
+from backend.main import app
+
+root=Path.cwd()
+with tempfile.TemporaryDirectory(prefix="cw-ingest-") as directory:
+ os.environ["CARBONWISE_CUSTOMER_DB_DIR"]=directory
+ api_socket=socket.socket()
+ api_socket.bind(("127.0.0.1",0));api_socket.listen(128)
+ api_port=api_socket.getsockname()[1]
+ server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=api_port,log_level="warning",lifespan="off"))
+ api_thread=threading.Thread(target=server.run,kwargs={"sockets":[api_socket]},daemon=True)
+ front=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(root)))
+ front_thread=threading.Thread(target=front.serve_forever,daemon=True)
+ api_thread.start();front_thread.start()
+ try:
+  deadline=time.monotonic()+30
+  while not server.started and time.monotonic()<deadline: time.sleep(.1)
+  assert server.started
+  api=f"http://127.0.0.1:{api_port}"
+  url=f"http://127.0.0.1:{front.server_port}"
+  with sync_playwright() as p:
+   browser=p.chromium.launch(channel="msedge",headless=True)
+   page=browser.new_page()
+   page.add_init_script(f"window.CARBONWISE_API_URL = '{api}/run'")
+   page.route("https://**/*",lambda route:route.abort())
+   page.goto(url);page.wait_for_load_state("networkidle")
+   page.locator("#dashboardStatus").get_by_text("Historical demo",exact=False).wait_for()
+   assert page.locator("#buildingFilter option").all_text_contents()==["Building 32"]
+   page.locator("#customerImport summary").click()
+   page.locator("#readingsUpload").set_input_files({"name":"readings.csv","mimeType":"text/csv","buffer":b"building_id,customer_col,timestamp,meter\nA,0,2020-01-01T00:00:00Z,0\nA,10,2020-01-01T01:00:00Z,0\nA,,2020-01-01T02:00:00Z,0\nB,5,2020-01-01T00:00:00Z,0\n"})
+   page.locator("#buildingsUpload").set_input_files({"name":"buildings.csv","mimeType":"text/csv","buffer":b"building_id,primary_use,square_feet,building_age\nA,Office,100,5\nB,Office,200,6\n"})
+   page.locator("#previewUpload").click()
+   page.locator("#ingestionStatus").get_by_text("Missing: meter_reading",exact=False).wait_for()
+   page.locator("#ingestionMapping label").filter(has_text="readings: customer_col").locator("select").select_option("meter_reading")
+   page.locator("#previewUpload").click()
+   page.locator("#ingestionStatus").get_by_text("Ready to import",exact=False).wait_for()
+   page.locator("#commitUpload").click()
+   page.locator("#ingestionStatus").get_by_text("Customer data loaded",exact=False).wait_for(timeout=90000)
+   assert "Customer upload" in page.locator("#dashboardStatus").inner_text()
+   assert "1 missing actuals" in page.locator("#dashboardStatus").inner_text()
+   assert page.locator("#buildingFilter option").all_text_contents()==["Building A","Building B"]
+   assert page.locator("#kpiEnergy .kpi-value").inner_text()=="15"
+   page.reload();page.wait_for_load_state("networkidle")
+   page.locator("#dashboardStatus").get_by_text("Customer upload",exact=False).wait_for()
+   assert page.locator("#kpiEnergy .kpi-value").inner_text()=="15"
+   anonymous=browser.new_page()
+   anonymous.add_init_script(f"window.CARBONWISE_API_URL = '{api}/run'")
+   anonymous.route("https://**/*",lambda route:route.abort())
+   anonymous.goto(url);anonymous.wait_for_load_state("networkidle")
+   anonymous.locator("#dashboardStatus").get_by_text("Historical demo",exact=False).wait_for()
+   assert anonymous.locator("#buildingFilter option").all_text_contents()==["Building 32"]
+   page.locator("#customerImport summary").click()
+   page.locator("#resetDataset").click()
+   page.locator("#dashboardStatus").get_by_text("Historical demo",exact=False).wait_for()
+   assert page.locator("#buildingFilter option").all_text_contents()==["Building 32"]
+   browser.close()
+  print("Customer ingestion browser: mapping, commit, persistence, isolation, reset PASS")
+ finally:
+  front.shutdown();front.server_close();server.should_exit=True;api_thread.join(timeout=15)
+'@ | python -B -
+```
+
+**Phase 5 status: Complete (5/5).**
+
+
+## Phase 5 follow-up — Schema organization
+
+- [x] Group the existing Pydantic contracts under backend/schemas/ as reading_analysis.py, customer_ingestion.py and repository_contracts.py. SQLAlchemy table definitions remain in backend/database/models.py.
+- [x] Update application, offline import and test imports, and document the new paths. The original OpenAPI JSON hash matches after the moves.
+- [x] Verify the full regression suite. `python -B -m pytest -q -p no:cacheprovider tests` passed all 78 tests. A fresh app import generated the same OpenAPI JSON as before the move.
+
+## Phase 5 follow-up — Route organization
+
+- [x] Move the legacy `/run` and analytics routers to `backend/routes/analysis_routes.py` and the customer CSV preview and commit router to `backend/routes/customer_ingestion_routes.py`.
+- [x] Update router imports in `backend/main.py` and document the new paths in `README.md` and `REPOSITORY_STRUCTURE.md`.
+- [x] Verify the HTTP contract by comparing the SHA-256 of `json.dumps(app.openapi(), sort_keys=True).encode()` in fresh Python processes before and after the move. Both runs produced `ee9db87138044b8fc819631ba4dffe93f70922b034e94d3889dc326e8968cbb3` across all eight operations.
+- [x] Run `python -B -m pytest -q -p no:cacheprovider tests` to verify endpoint behavior and the full regression suite. Expected all tests to pass. Observed 78 passed in 43.59 seconds.

@@ -8,6 +8,7 @@ CarbonWise-AI/
 data/processed/
 DataDetox100%.zip
 data/samples/sample_input.csv
+data/samples/sample_real.json
 models/legacy/
 models/random_forest.pkl
 models/xgboost.pkl
@@ -20,3 +21,4 @@ tests/
 reports/
 data/raw/
 *.log
+data/customer_databases/

@@ -69,6 +69,22 @@
     </header>
 
     <main class="main-content">
+      <details class="chart-card ingestion-panel" id="customerImport">
+        <summary>Import company data</summary>
+        <p>Upload readings in kWh, with building metadata and optional hourly weather. ISO timestamps are interpreted as UTC unless an offset is supplied.</p>
+        <div class="ingestion-files">
+          <label>Readings CSV <input id="readingsUpload" type="file" accept=".csv,text/csv"></label>
+          <label>Buildings CSV (optional) <input id="buildingsUpload" type="file" accept=".csv,text/csv"></label>
+          <label>Weather CSV (optional) <input id="weatherUpload" type="file" accept=".csv,text/csv"></label>
+        </div>
+        <div class="ingestion-actions">
+          <button class="btn-secondary" id="previewUpload" type="button">Preview columns</button>
+          <button class="btn-secondary" id="commitUpload" type="button" disabled>Import and analyze</button>
+          <button class="btn-secondary" id="resetDataset" type="button">Use demo data</button>
+        </div>
+        <div id="ingestionMapping" class="ingestion-mapping"></div>
+        <p id="ingestionStatus" role="status" aria-live="polite"></p>
+      </details>
       <section id="section-kpi" class="content-section" aria-labelledby="kpiTitle">
         <div class="section-title">
           <div>
@@ -208,6 +224,7 @@
 
   <script src="data.js"></script>
   <script src="charts.js"></script>
+  <script src="ingestion.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
